@@ -13,7 +13,7 @@ from body.caption_history import record_history
 from body.corrections_store import make_sig, get_correction, apply_fields
 from body.review_flow import enqueue_review
 from body.command_registry import build_admin_panel
-from body.name_fixups import strip_lead_noise, site_marked, prefer_caption_title, add_dub_tags, part_label
+from body.name_fixups import strip_lead_noise, site_marked, prefer_caption_title, add_dub_tags, part_label, template_title, apply_template_title
 from body.stats_tracker import record_edit, record_dump, record_failure, record_floodwait
 from body.member_forward import MF_SESSIONS, handle_member_forward_text
 from body.gen_session import GS_SESSIONS, handle_gen_session_text
@@ -847,6 +847,7 @@ def render_caption_for_job(job: dict, meta_out: dict = None):
         sig = make_sig(sig_name, default_caption_plain)
         fix = get_correction(sig)
         file_info = parse_file_info(sig_name, default_caption_plain)
+        apply_template_title(file_info, template_title(cap_template))
         if fix and fix.get("fields"):
             apply_fields(file_info, fix["fields"])
         language = " + ".join(file_info.get("audio_langs") or [])
