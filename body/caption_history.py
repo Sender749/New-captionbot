@@ -19,6 +19,7 @@ Admin-only commands (private chat):
   /original                    (reply to any file -> its caption BEFORE the bot edited it)
 """
 import asyncio
+import html
 import io
 import json
 import logging
@@ -414,7 +415,7 @@ async def wrong_cmd(client, message):
         update["field_fixes"] = value
     await history_col.update_one({"_id": doc["_id"]}, {"$set": update})
     if saved:
-        await message.reply_text("✅ Saved permanently. The next time this exact file name and caption arrive, the bot will use it. It is also listed first in <code>/history_export</code>.")
+        await message.reply_text("✅ Saved permanently: <code>%s</code>\nThe next time this exact file name and caption arrive, the bot will use it. It is also listed first in <code>/history_export</code>." % html.escape(shown))
     else:
         await message.reply_text("⚠️ Saved to history, but the permanent correction could not be stored. Send it again.")
 

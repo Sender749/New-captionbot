@@ -1,6 +1,8 @@
+import html
 import re
 
 JOIN_LEAD_RE = re.compile(r"(?i)^[\s\[\(]*join[\s._-]+(?=@)")
+TG_LEAD_RE = re.compile(r"(?i)^[\s\[\(]*(?:tg|telegram)\s*:?\s*@[A-Za-z0-9_]+\s*[=:|\u2013\u2014-]+\s*")
 DOMAIN_LEAD_RE = re.compile(
     r"(?i)^[\s\[\(]*(?:www\.)?[a-z0-9][a-z0-9-]*\."
     r"(?:com|net|org|in|top|xyz|lol|vip|pro|site|club|ws|cc|me|co|tv|io|cam|fun|life|buzz|run)"
@@ -12,10 +14,14 @@ SITE_MARK_RE = re.compile(
 DUB_BODY = r"(fan|unofficial)([\s._-]*)(dub(?:bed)?)(?![a-z])"
 PART_RE = re.compile(r"(?i)(?<![a-z0-9])part0*(\d{1,3})\.(?:mkv|mp4|avi|ts|webm)(?![a-z0-9])")
 WORD_RE = re.compile(r"[^\W_]+")
+TAG_RE = re.compile(r"<[^>]*>")
+BOX_START_RE = re.compile(r"[╭┏┌╔]|^\s*[├┣]", re.M)
+HEADER_RE = re.compile(r"^\s*[‣▪▫►▶➤➣»•]+\s*(?P<title>.+?)\s*[•·]\s*(?:✅|☑️|✔️)")
 
 
 def strip_lead_noise(text, prefixes=()):
     text = JOIN_LEAD_RE.sub("", text or "", count=1)
+    text = TG_LEAD_RE.sub("", text, count=1)
     text = DOMAIN_LEAD_RE.sub("", text, count=1)
     for prefix in prefixes:
         text = re.sub(r"(?i)^[\s\[\(]*%s[\s._-]+(?=[A-Za-z0-9])" % re.escape(prefix), "", text, count=1)
@@ -60,3 +66,28 @@ def add_dub_tags(label, langs, raw):
 def part_label(raw):
     m = PART_RE.search(raw or "")
     return "(Part %d)" % int(m.group(1)) if m else ""
+
+
+def template_title(template):
+    if not template:
+        return ""
+    head = BOX_START_RE.split(str(template), maxsplit=1)[0]
+    head = " ".join(html.unescape(TAG_RE.sub("", head)).split())
+    m = HEADER_RE.match(head)
+    if not m:
+        return ""
+    title = m.group("title").strip(" -–—:|")
+    if "{" in title or "}" in title or not 2 <= len(title) <= 200:
+        return ""
+    return title
+
+
+def apply_template_title(info, hint):
+    if not hint:
+        return False
+    meta = info.get("_meta") or {}
+    info["title"] = hint
+    meta["title"] = {"value": hint, "conf": "medium", "source": "template"}
+    meta["flags"] = [f for f in (meta.get("flags") or []) if f != "low_confidence"]
+    info["_meta"] = meta
+    return True

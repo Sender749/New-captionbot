@@ -3,8 +3,10 @@ import hashlib
 import logging
 import re
 from datetime import datetime, timezone
+from difflib import get_close_matches
 
 from body.database import db
+from body.smart_text import LANGUAGES
 
 logger = logging.getLogger("captionbot.corrections")
 
@@ -18,6 +20,14 @@ FIELD_RE = re.compile(r"^\s*(title|year|audio|sub|subtitle)\s*=\s*(.*?)\s*$", re
 YEAR_RE = re.compile(r"^(?:19|20)\d{2}$")
 AUDIO_SPLIT_RE = re.compile(r"\s*(?:\+|&|,|/)\s*")
 FIELD_HELP = "Use field=value pairs only, for example: audio=Hindi + English; sub=ESub"
+EXTRA_LANGUAGES = [
+    "Polish", "Greek", "Danish", "Swedish", "Norwegian", "Finnish", "Czech", "Hungarian",
+    "Romanian", "Bulgarian", "Serbian", "Croatian", "Swahili", "Afrikaans", "Pashto", "Zulu",
+]
+KNOWN_LANGUAGES = {name.casefold(): name for name in LANGUAGES + EXTRA_LANGUAGES}
+LANGUAGE_ALIASES = {"bangla": "Bengali", "bengla": "Bengali", "hindhi": "Hindi"}
+SUBTITLE_TAGS = {"esub": "ESub", "esubs": "ESub", "hsub": "HSub", "hsubs": "HSub", "msub": "MSub", "msubs": "MSub"}
+CLOSE_MATCH_CUTOFF = 0.8
 
 _OVERRIDES = {}
 
@@ -25,6 +35,31 @@ _OVERRIDES = {}
 def make_sig(filename, caption):
     text = " ".join(str(filename or "").split()).casefold() + "\n" + " ".join(str(caption or "").split()).casefold()
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def normalize_language(name):
+    key = " ".join(str(name or "").split()).casefold()
+    if key in KNOWN_LANGUAGES:
+        return KNOWN_LANGUAGES[key]
+    if key in LANGUAGE_ALIASES:
+        return LANGUAGE_ALIASES[key]
+    close = get_close_matches(key, list(KNOWN_LANGUAGES), n=1, cutoff=CLOSE_MATCH_CUTOFF)
+    return KNOWN_LANGUAGES[close[0]] if close else None
+
+
+def normalize_audio(value):
+    langs = []
+    for part in AUDIO_SPLIT_RE.split(value):
+        if not part:
+            continue
+        lang = normalize_language(part)
+        if lang is None:
+            return None, "Unknown language '%s'. Check the spelling." % part
+        if lang not in langs:
+            langs.append(lang)
+    if not langs:
+        return None, "audio needs a language."
+    return " + ".join(langs), ""
 
 
 def parse_correction(text):
@@ -46,6 +81,12 @@ def parse_correction(text):
                 return None, "%s needs a value." % m.group(1).lower()
             if key == "year" and not YEAR_RE.match(value):
                 return None, "year must look like 2019."
+            if key == "audio":
+                value, error = normalize_audio(value)
+                if value is None:
+                    return None, error
+            if key == "subtitle":
+                value = SUBTITLE_TAGS.get(value.casefold(), value)
             fields[key] = value
         return "fields", fields
     name = " ".join(text.split())

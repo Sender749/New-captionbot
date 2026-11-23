@@ -331,8 +331,8 @@ async def _store_correction(client, message, p, kind, value):
         logger.warning("review correction bookkeeping failed: %s", e)
     await _finish_card(client, p["card_chat"], p["card_id"],
                        "❌ Corrected by %s: <code>%s</code>" % (p["who"], html.escape(_clip(shown, 400))))
-    await _edit_prompt(client, p, "✅ Saved. The next time this exact file name and caption arrive, the bot will use it. "
-                                  "The post that is already edited is not changed.")
+    await _edit_prompt(client, p, "✅ Saved: <code>%s</code>\nThe next time this exact file name and caption arrive, the bot will use it. "
+                                  "The post that is already edited is not changed." % html.escape(_clip(shown, 400)))
 
 
 @Client.on_message(filters.chat(REVIEW_CH) & filters.text & filters.reply & _prompt_filter, group=-5)

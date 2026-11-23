@@ -80,6 +80,10 @@ def _strip_symbols(s):
     return "".join(out)
 
 
+_SEASON_WORD = re.compile(r"(?i)\bseason\s*[:\-]?\s*(?=S\d)")
+_EPISODE_WORD = re.compile(r"(?i)\bepisode\s*[:\-]?\s*(?=E\d)")
+
+
 def normalize_text(s):
     """Plain, lower-noise text with line breaks preserved (pure function)."""
     if not s:
@@ -114,6 +118,8 @@ def normalize_text(s):
         s = _HASHTAG.sub("", s)                 # "#Hindi #English" -> "Hindi English"
     s = _COLON_DASH.sub(": ", s)
     s = _MULTI_COLON.sub(":", s)
+    if "eason" in s or "pisode" in s or "EASON" in s or "PISODE" in s:
+        s = _EPISODE_WORD.sub("", _SEASON_WORD.sub("", s))
     lines = []
     for ln in s.split("\n"):
         ln = _HSPACE.sub(" ", ln).strip()
@@ -956,7 +962,10 @@ def analyze(filename, caption, normalized=False):
     elif file_audio:
         audio.update(langs=file_audio, conf=MEDIUM, source="filename")
         if cap_audio and set(cap_audio) != set(file_audio):
-            flags.add("conflict")
+            if set(file_audio) < set(cap_audio):
+                audio.update(langs=cap_audio, conf=MEDIUM, source=cap_audio_src or "caption-tags")
+            else:
+                flags.add("conflict")
     elif cap_audio:
         audio.update(langs=cap_audio, conf=MEDIUM, source=cap_audio_src or "caption-tags")
     if omitted and not audio["langs"]:
