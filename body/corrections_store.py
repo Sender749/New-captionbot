@@ -30,6 +30,20 @@ SUBTITLE_TAGS = {"esub": "ESub", "esubs": "ESub", "hsub": "HSub", "hsubs": "HSub
 CLOSE_MATCH_CUTOFF = 0.8
 
 _OVERRIDES = {}
+_LISTENERS = []
+
+
+def add_listener(fn):
+    if fn not in _LISTENERS:
+        _LISTENERS.append(fn)
+
+
+async def _notify(doc):
+    for fn in list(_LISTENERS):
+        try:
+            await fn(doc)
+        except Exception as e:
+            logger.warning("correction listener failed: %s", e)
 
 
 def make_sig(filename, caption):
@@ -146,6 +160,8 @@ async def save_correction(sig, kind, value, channel_id=None, message_id=None,
     entry = _entry(doc)
     if entry:
         _OVERRIDES[sig] = entry
+    if _LISTENERS:
+        asyncio.get_running_loop().create_task(_notify(doc))
     return True
 
 

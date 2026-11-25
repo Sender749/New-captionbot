@@ -13,6 +13,7 @@ from info import ADMIN, REVIEW_CH, REVIEW_PER_MIN, REVIEW_DEDUP_S
 from body.database import db
 from body.caption_history import history_col, UNSURE_FLAGS, MAX_TEXT
 from body.corrections_store import parse_correction, save_correction
+from body.learner_store import suggest
 
 logger = logging.getLogger("captionbot.review")
 
@@ -30,7 +31,7 @@ _prompts = {}
 _recent = {}
 _stats = {"queued": 0, "deduped": 0, "dropped": 0, "sent": 0, "errors": 0}
 
-CB_RE = r"^rv_(ok|wr):(-?\d+):(\d+)$"
+CB_RE = r"^rv_(ok|wr|ai):(-?\d+):(\d+)$"
 
 
 def _clip(value, n):
@@ -72,6 +73,7 @@ def enqueue_review(job, meta):
             "bot_output": _clip(meta.get("smart_file_name"), 600),
             "flags": flags,
             "engine_version": meta.get("engine_version") or "",
+            "suggestion": suggest(job.get("chat_id"), meta),
         })
         _stats["queued"] += 1
     except asyncio.QueueFull:
@@ -95,6 +97,11 @@ def build_card_text(item, with_file=True):
         "<b>Original caption:</b> %s" % html.escape(_clip(item["caption"], 300) or "-"),
         "<b>Bot caption:</b> <code>%s</code>" % html.escape(item["bot_output"] or "-"),
     ]
+    suggestion = item.get("suggestion")
+    if suggestion:
+        shown = "; ".join("%s=%s" % (k, v) for k, v in suggestion["fields"].items())
+        lines.append("🤖 <b>AI suggestion:</b> <code>%s</code> (learned from %s earlier correction(s) in this channel)"
+                     % (html.escape(shown), suggestion.get("support", 0)))
     if not with_file:
         lines.append("⚠️ The file could not be copied here.")
     link = _post_link(item["cid"], item["mid"])
@@ -103,11 +110,14 @@ def build_card_text(item, with_file=True):
     return _clip("\n".join(lines), CARD_LIMIT)
 
 
-def build_card_buttons(cid, mid):
-    return InlineKeyboardMarkup([[
+def build_card_buttons(cid, mid, has_ai=False):
+    rows = [[
         InlineKeyboardButton("✅ OK", callback_data="rv_ok:%s:%s" % (cid, mid)),
         InlineKeyboardButton("❌ Wrong", callback_data="rv_wr:%s:%s" % (cid, mid)),
-    ]])
+    ]]
+    if has_ai:
+        rows.append([InlineKeyboardButton("🤖 Use AI suggestion", callback_data="rv_ai:%s:%s" % (cid, mid))])
+    return InlineKeyboardMarkup(rows)
 
 
 async def _claim(item):
@@ -120,6 +130,7 @@ async def _claim(item):
         "bot_output": item["bot_output"],
         "flags": item["flags"],
         "engine_version": item["engine_version"],
+        "suggestion": item.get("suggestion"),
         "status": "pending",
         "ts": datetime.now(timezone.utc),
     }
@@ -151,7 +162,7 @@ async def _post_card(client, item):
         sent = await _with_retry(lambda: client.send_message(
             REVIEW_CH,
             build_card_text(item, with_file=copied is not None),
-            reply_markup=build_card_buttons(item["cid"], item["mid"]),
+            reply_markup=build_card_buttons(item["cid"], item["mid"], bool(item.get("suggestion"))),
             disable_web_page_preview=True,
             **kwargs,
         ))
@@ -247,6 +258,25 @@ async def review_button_cb(client, query):
         await query.answer("Marked OK")
         await _finish_card(client, query.message.chat.id, query.message.id, "✅ Marked OK by %s" % who)
         return
+    if action == "ai":
+        sug = rv.get("suggestion")
+        if not sug:
+            await query.answer("There is no AI suggestion for this file.", show_alert=True)
+            return
+        ok = await save_correction(
+            rv.get("sig"), "fields", sug["fields"], channel_id=cid, message_id=mid,
+            filename=rv.get("filename", ""), caption=rv.get("caption", ""),
+            bot_output=rv.get("bot_output", ""), engine_version=rv.get("engine_version", ""), via="ai_suggestion",
+        )
+        if not ok:
+            await query.answer("Could not save that right now.", show_alert=True)
+            return
+        shown = "; ".join("%s=%s" % (k, v) for k, v in sug["fields"].items())
+        await _mark_corrected(cid, mid, "fields", sug["fields"], shown)
+        await query.answer("Saved.")
+        await _finish_card(client, query.message.chat.id, query.message.id,
+                           "🤖 AI suggestion approved by %s: <code>%s</code>" % (who, html.escape(_clip(shown, 400))))
+        return
     await _drop_prompts(client, cid, mid)
     prompt_text = (
         "✏️ <b>Reply to this message</b> with the correct caption.\n\n"
@@ -309,6 +339,17 @@ async def _edit_prompt(client, p, text):
         logger.debug("edit prompt failed: %s", e)
 
 
+async def _mark_corrected(cid, mid, kind, value, shown):
+    try:
+        await reviews_col.update_one({"cid": cid, "mid": mid}, {"$set": {"status": "corrected"}})
+        update = {"reported": True, "expected_output": shown[:MAX_TEXT], "reported_at": datetime.now(timezone.utc)}
+        if kind == "fields":
+            update["field_fixes"] = value
+        await history_col.update_one({"channel_id": cid, "message_id": mid}, {"$set": update})
+    except Exception as e:
+        logger.warning("review correction bookkeeping failed: %s", e)
+
+
 async def _store_correction(client, message, p, kind, value):
     ok = await save_correction(
         p["sig"], kind, value,
@@ -321,14 +362,7 @@ async def _store_correction(client, message, p, kind, value):
         return
     _prompts.pop(p["prompt_id"], None)
     shown = value if kind == "name" else "; ".join("%s=%s" % (k, v) for k, v in value.items())
-    try:
-        await reviews_col.update_one({"cid": p["cid"], "mid": p["mid"]}, {"$set": {"status": "corrected"}})
-        update = {"reported": True, "expected_output": shown[:MAX_TEXT], "reported_at": datetime.now(timezone.utc)}
-        if kind == "fields":
-            update["field_fixes"] = value
-        await history_col.update_one({"channel_id": p["cid"], "message_id": p["mid"]}, {"$set": update})
-    except Exception as e:
-        logger.warning("review correction bookkeeping failed: %s", e)
+    await _mark_corrected(p["cid"], p["mid"], kind, value, shown)
     await _finish_card(client, p["card_chat"], p["card_id"],
                        "❌ Corrected by %s: <code>%s</code>" % (p["who"], html.escape(_clip(shown, 400))))
     await _edit_prompt(client, p, "✅ Saved: <code>%s</code>\nThe next time this exact file name and caption arrive, the bot will use it. "

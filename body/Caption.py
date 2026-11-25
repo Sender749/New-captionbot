@@ -13,6 +13,7 @@ from body.caption_history import record_history
 from body.corrections_store import make_sig, get_correction, apply_fields
 from body.review_flow import enqueue_review
 from body.command_registry import build_admin_panel
+from body.learner_store import apply_learned
 from body.name_fixups import strip_lead_noise, site_marked, prefer_caption_title, add_dub_tags, part_label, template_title, apply_template_title
 from body.stats_tracker import record_edit, record_dump, record_failure, record_floodwait
 from body.member_forward import MF_SESSIONS, handle_member_forward_text
@@ -848,6 +849,7 @@ def render_caption_for_job(job: dict, meta_out: dict = None):
         fix = get_correction(sig)
         file_info = parse_file_info(sig_name, default_caption_plain)
         apply_template_title(file_info, template_title(cap_template))
+        learned_ids = apply_learned(file_info, job.get("chat_id"))
         if fix and fix.get("fields"):
             apply_fields(file_info, fix["fields"])
         language = " + ".join(file_info.get("audio_langs") or [])
@@ -855,6 +857,7 @@ def render_caption_for_job(job: dict, meta_out: dict = None):
         if meta_out is not None:
             meta_out.update(file_info.get("_meta") or {})
             meta_out["sig"] = sig
+            meta_out["learned"] = learned_ids
         smart_file_name = build_smart_filename(
             sig_name, default_caption_plain,
             precomputed_info=file_info,
