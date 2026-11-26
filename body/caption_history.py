@@ -447,11 +447,27 @@ async def find_history_for_reply(replied):
     return None
 
 
+TG_LIMIT = 4096
+
+
+def build_original_messages(doc):
+    name = html.escape((doc or {}).get("original_filename") or "-")
+    head = "📁 <b>File name:</b>\n<code>%s</code>" % name
+    text, is_html = pick_original_text(doc)
+    if not text.strip():
+        return [head + "\n\n📝 <b>Default caption:</b>\nNone (the file had no caption before the edit)."]
+    body = text if is_html else html.escape(text)
+    combined = head + "\n\n📝 <b>Default caption:</b>\n" + body
+    if len(combined) <= TG_LIMIT:
+        return [combined]
+    return [head, body[:TG_LIMIT]]
+
+
 @Client.on_message(filters.command("original") & _ADMIN_PM)
 async def original_cmd(client, message):
     replied = message.reply_to_message
     if not replied:
-        await message.reply_text("ℹ️ Reply to a file with <code>/original</code> to get its caption from before the bot edited it.")
+        await message.reply_text("ℹ️ Reply to a file with <code>/original</code> to get its file name and caption from before the bot edited it.")
         return
     try:
         doc = await find_history_for_reply(replied)
@@ -463,15 +479,10 @@ async def original_cmd(client, message):
             "❌ No record of that file. History only covers files edited after caption history "
             "was enabled, and is kept for %d days." % HISTORY_TTL_DAYS)
         return
-    text, is_html = pick_original_text(doc)
-    if not text.strip():
-        await message.reply_text("ℹ️ That file had no caption before the edit.")
-        return
     try:
-        if is_html:
-            await message.reply_text(text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-        else:
-            await message.reply_text(text, parse_mode=ParseMode.DISABLED, disable_web_page_preview=True)
-    except Exception:                                # e.g. HTML cut mid-tag -> plain text
-        await message.reply_text(doc.get("original_caption") or text, parse_mode=ParseMode.DISABLED,
-                                 disable_web_page_preview=True)
+        for part in build_original_messages(doc):
+            await message.reply_text(part, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    except Exception:
+        plain = {"original_filename": doc.get("original_filename"), "original_caption": doc.get("original_caption")}
+        for part in build_original_messages(plain):
+            await message.reply_text(part, parse_mode=ParseMode.HTML, disable_web_page_preview=True)

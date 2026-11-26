@@ -20,6 +20,7 @@ from body.member_forward import MF_SESSIONS, handle_member_forward_text
 from body.gen_session import GS_SESSIONS, handle_gen_session_text
 from body.dump_direction import render_dump_skip_list
 from collections import deque, defaultdict
+from html import escape as _esc
 from imdb import IMDb
 from body.database import _CHANNEL_CACHE as CHANNEL_CACHE, CHANNEL_ACTIVE, CHANNEL_COOLDOWN, DEFAULT_MAX_WORKERS
 from body.database import get_channel_delay, note_edit_success, note_edit_floodwait, get_channel_cap
@@ -284,6 +285,41 @@ async def remove_dump_cmd(client, message):
     await message.reply_text("🗑 <b>Dump skip removed</b>", parse_mode=ParseMode.HTML)
     await render_dump_skip_list(client, message, page=0)
 
+async def _channel_link_html(client, channel_id, title):
+    url = ""
+    try:
+        chat = await client.get_chat(channel_id)
+        title = getattr(chat, "title", None) or title
+        if getattr(chat, "username", None):
+            url = f"https://t.me/{chat.username}"
+        elif getattr(chat, "invite_link", None):
+            url = chat.invite_link
+    except Exception:
+        pass
+    if not url:
+        cid = str(channel_id)
+        if cid.startswith("-100"):
+            url = f"https://t.me/c/{cid[4:]}/1"
+    safe = _esc(str(title))
+    return f'<a href="{url}">{safe}</a>' if url else safe
+
+
+async def _owner_html(client, channel_id):
+    owner_id = await get_channel_owner(channel_id)
+    if not owner_id:
+        return "Unknown"
+    fallback = f'<a href="tg://user?id={owner_id}">{owner_id}</a>'
+    try:
+        user = await client.get_users(owner_id)
+    except Exception:
+        return fallback
+    name = " ".join(x for x in (user.first_name, user.last_name) if x) or str(owner_id)
+    text = f'<a href="tg://user?id={owner_id}">{_esc(name)}</a>'
+    if user.username:
+        text += f' (<a href="https://t.me/{user.username}">@{user.username}</a>)'
+    return text
+
+
 @Client.on_message(filters.private & filters.user(ADMIN) & filters.command("id"))
 async def dump_origin_id_cmd(client, message):
     reply = message.reply_to_message
@@ -317,7 +353,8 @@ async def dump_origin_id_cmd(client, message):
         )
 
     origin_channel_id = origin["origin_channel_id"]
-    title = await get_channel_title_cached(origin_channel_id)
+    title = await _channel_link_html(client, origin_channel_id, await get_channel_title_cached(origin_channel_id))
+    owner = await _owner_html(client, origin_channel_id)
     skipped = await is_dump_skip(origin_channel_id)
     custom_dest = await get_dump_destination(origin_channel_id)
     dest_text = (
@@ -329,11 +366,13 @@ async def dump_origin_id_cmd(client, message):
         "📡 <b>Origin Channel Found</b>\n\n"
         f"📢 <b>Channel:</b> {title}\n"
         f"🆔 <b>Channel ID:</b> <code>{origin_channel_id}</code>\n"
+        f"👤 <b>Added by:</b> {owner}\n"
         f"🗂 <b>Dump skip:</b> {'✅ Enabled' if skipped else '❌ Not enabled'}\n"
         f"📥 <b>Dump destination:</b> {dest_text}\n\n"
         f"Use <code>/dump_skip {origin_channel_id}</code> to stop dumping files from this channel.\n"
         f"Use <code>/dump_change {origin_channel_id}</code> to redirect its dump destination.",
         parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
     )
 
 

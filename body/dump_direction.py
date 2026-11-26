@@ -1,3 +1,5 @@
+import asyncio
+import html
 import logging
 import time
 from pyrogram import Client, filters
@@ -28,6 +30,38 @@ CHANNELS_PER_PAGE = 10
 # chnl_ids on every Next/Back tap, so pagination feels instant.
 _DEST_LIST_CACHE: dict = {"data": None, "ts": 0.0}
 _DEST_LIST_TTL   = 30  # seconds
+
+CONFIRM_TTL_S = 300
+_CONFIRM_TASKS = set()
+
+
+async def _delete_later(message, delay):
+    await asyncio.sleep(delay)
+    try:
+        await message.delete()
+    except Exception as e:
+        logger.debug(f"[DUMP_CHANGE] confirmation delete failed: {e}")
+
+
+async def _send_confirmation(client: Client, query, source_id: int, dest_id):
+    src_title = html.escape(await _resolve_title(client, source_id))
+    if dest_id:
+        dest_title = html.escape(await _resolve_title(client, dest_id))
+        dest_text = f"{dest_title} (<code>{dest_id}</code>)"
+        head = "✅ <b>Dump destination changed</b>"
+    else:
+        dest_text = "Default (CP_CH dump channel)"
+        head = "♻️ <b>Dump destination reset</b>"
+    text = (
+        f"{head}\n\n"
+        f"📢 <b>Source channel:</b> {src_title} (<code>{source_id}</code>)\n"
+        f"📥 <b>New destination:</b> {dest_text}\n\n"
+        "🕔 This message will be deleted in 5 minutes."
+    )
+    sent = await client.send_message(query.message.chat.id, text)
+    task = asyncio.create_task(_delete_later(sent, CONFIRM_TTL_S))
+    _CONFIRM_TASKS.add(task)
+    task.add_done_callback(_CONFIRM_TASKS.discard)
 
 
 async def _get_all_registered_channels(force: bool = False) -> list:
@@ -218,6 +252,7 @@ async def dchg_select(client: Client, query):
         logger.info(f"[DUMP_CHANGE] admin={query.from_user.id} source={source_id} -> dest={dest_id}")
         await query.answer("✅ Dump destination updated")
         await _render_dump_change(client, query, source_id, page=0)
+        await _send_confirmation(client, query, source_id, dest_id)
     except Exception as e:
         logger.exception(f"[DUMP_CHANGE] select failed source={source_id} dest={dest_id}: {e}")
         await query.answer(f"❌ Failed to save: {e}", show_alert=True)
@@ -233,6 +268,7 @@ async def dchg_default(client: Client, query):
         logger.info(f"[DUMP_CHANGE] admin={query.from_user.id} source={source_id} reset to default")
         await query.answer("♻️ Reset to default dump channel")
         await _render_dump_change(client, query, source_id, page=0)
+        await _send_confirmation(client, query, source_id, None)
     except Exception as e:
         logger.exception(f"[DUMP_CHANGE] reset failed source={source_id}: {e}")
         await query.answer(f"❌ Failed to reset: {e}", show_alert=True)
