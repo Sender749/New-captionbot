@@ -36,6 +36,7 @@ from info import ADMIN, CP_CH
 from body.database import db, get_dump_origin
 from body.smart_text import ENGINE_VERSION
 from body.corrections_store import parse_correction, save_correction
+from body import cmd_wizard
 
 logger = logging.getLogger("captionbot.history")
 
@@ -309,8 +310,77 @@ async def history_stats_cmd(client, message):
         await message.reply_text("❌ history_stats failed: <code>%s</code>" % e)
 
 
+EXPORT_MODES = [("📋 All records", "all"), ("⚠️ Unsure only", "unsure"), ("🔀 Changed only", "changed")]
+EXPORT_DAY_PRESETS = (1, 3, 7, 30, 90)
+
+
+def _days_label(days):
+    return "%d day%s" % (days, "" if days == 1 else "s")
+
+
+def parse_days_input(text):
+    text = (text or "").strip()
+    if not text.isdigit():
+        raise ValueError("Send only a number, for example 14.")
+    days = int(text)
+    if not 1 <= days <= 3650:
+        raise ValueError("Send a number from 1 to 3650.")
+    return days
+
+
+def export_wizard_steps():
+    return [
+        {
+            "key": "mode",
+            "label": "Records",
+            "question": "Which records do you want?\n\n"
+                        "• <b>All</b>: every record\n"
+                        "• <b>Unsure</b>: the bot was unsure, or you reported it\n"
+                        "• <b>Changed</b>: the same file got different captions",
+            "options": EXPORT_MODES,
+            "columns": 1,
+        },
+        {
+            "key": "days",
+            "label": "Period",
+            "question": "How many days back?",
+            "options": [(_days_label(d), d) for d in EXPORT_DAY_PRESETS],
+            "columns": 3,
+            "fmt": _days_label,
+            "custom": {
+                "button": "✏️ Custom",
+                "prompt": "Send the number of days (1 to 3650).",
+                "parse": parse_days_input,
+            },
+        },
+    ]
+
+
+async def run_export_wizard(client, ctx):
+    mode, days = ctx.answers["mode"], ctx.answers["days"]
+    await ctx.stage(1, 4, "Reading records")
+    docs = await _fetch_for_export(days, mode)
+    if not docs:
+        await ctx.edit("📭 No records for the last %s in mode <code>%s</code>." % (_days_label(days), mode))
+        ctx.close_later(60)
+        return
+    await ctx.stage(2, 4, "Building files (%d records)" % len(docs))
+    jl, txt = await asyncio.to_thread(export_files, docs)
+    await ctx.stage(3, 4, "Sending files")
+    stamp = int(time.time())
+    for data, name in ((txt, "history_%s_%dd_%d.txt" % (mode, days, stamp)),
+                       (jl, "history_%s_%dd_%d.jsonl" % (mode, days, stamp))):
+        bio = io.BytesIO(data)
+        bio.name = name
+        await client.send_document(ctx.chat_id, bio, caption="%d record(s) · last %dd · %s" % (len(docs), days, mode))
+    await ctx.close()
+
+
 @Client.on_message(filters.command("history_export") & _ADMIN_PM)
 async def history_export_cmd(client, message):
+    if len(message.command) == 1:
+        await cmd_wizard.start(client, message, "🗂 <b>History export</b>", export_wizard_steps(), run_export_wizard)
+        return
     days, mode = parse_export_args(message.command[1:])
     try:
         docs = await _fetch_for_export(days, mode)

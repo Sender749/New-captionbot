@@ -21,6 +21,7 @@ from body.gen_session import GS_SESSIONS, handle_gen_session_text
 from body.dump_direction import render_dump_skip_list
 from collections import deque, defaultdict
 from html import escape as _esc
+from body import cmd_wizard
 from imdb import IMDb
 from body.database import _CHANNEL_CACHE as CHANNEL_CACHE, CHANNEL_ACTIVE, CHANNEL_COOLDOWN, DEFAULT_MAX_WORKERS
 from body.database import get_channel_delay, note_edit_success, note_edit_floodwait, get_channel_cap
@@ -397,48 +398,59 @@ async def admin_help(client, message):
     for chunk in build_admin_panel(bot.username):
         await message.reply_text(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
+async def _run_broadcast(client, ctx):
+    reply = ctx.data["reply"]
+    silicon = ctx.panel
+    await silicon.edit("Getting all ids from database.. Please wait")
+    all_users = await getid()
+    tot = await total_user()
+    success = failed = deactivated = blocked = 0
+    await silicon.edit("ʙʀᴏᴀᴅᴄᴀsᴛɪɴɢ...")
+    for user in all_users:
+        try:
+            await asyncio.sleep(0.2)
+            await reply.copy(user["_id"])
+            success += 1
+        except errors.InputUserDeactivated:
+            deactivated += 1
+            await delete_user(user["_id"])
+        except errors.UserIsBlocked:
+            blocked += 1
+            await delete_user(user["_id"])
+        except Exception:
+            failed += 1
+            await delete_user(user["_id"])
+            pass
+        try:
+            await silicon.edit(
+                f"<u>ʙʀᴏᴀᴅᴄᴀsᴛ ᴘʀᴏᴄᴇssɪɴɢ</u>\n\n"
+                f"• ᴛᴏᴛᴀʟ ᴜsᴇʀs: {tot}\n• sᴜᴄᴄᴇssғᴜʟ: {success}\n• ʙʟᴏᴄᴋᴇᴅ ᴜsᴇʀs: {blocked}\n• ᴅᴇʟᴇᴛᴇᴅ ᴀᴄᴄᴏᴜɴᴛs: {deactivated}\n• ᴜɴsᴜᴄᴄᴇssғᴜʟ: {failed}"
+            )
+        except errors.FloodWait as e:
+            await asyncio.sleep(e.value)
+    await silicon.edit(
+        f"<u>ʙʀᴏᴀᴅᴄᴀsᴛ ᴄᴏᴍᴘʟᴇᴛᴇᴅ</u>\n\n"
+        f"• ᴛᴏᴛᴀʟ ᴜsᴇʀs: {tot}\n• sᴜᴄᴄᴇssғᴜʟ: {success}\n• ʙʟᴏᴄᴋᴇᴅ ᴜsᴇʀs: {blocked}\n• ᴅᴇʟᴇᴛᴇᴅ ᴀᴄᴄᴏᴜɴᴛs: {deactivated}\n• ᴜɴsᴜᴄᴄᴇssғᴜʟ: {failed}"
+    )
+
+
 @Client.on_message(filters.private & filters.user(ADMIN) & filters.command(["broadcast"]))
 async def broadcast(client, message):
-    if (message.reply_to_message):
-        silicon = await message.reply_text("Getting all ids from database.. Please wait")
-        all_users = await getid()
-        tot = await total_user()
-        success = failed = deactivated = blocked = 0
-        await silicon.edit("ʙʀᴏᴀᴅᴄᴀsᴛɪɴɢ...")
-        for user in all_users:
-            try:
-                await asyncio.sleep(0.2)
-                await message.reply_to_message.copy(user["_id"])
-                success += 1
-            except errors.InputUserDeactivated:
-                deactivated += 1
-                await delete_user(user["_id"])
-            except errors.UserIsBlocked:
-                blocked += 1
-                await delete_user(user["_id"])
-            except Exception:
-                failed += 1
-                await delete_user(user["_id"])
-                pass
-            try:
-                await silicon.edit(
-                    f"<u>ʙʀᴏᴀᴅᴄᴀsᴛ ᴘʀᴏᴄᴇssɪɴɢ</u>\n\n"
-                    f"• ᴛᴏᴛᴀʟ ᴜsᴇʀs: {tot}\n• sᴜᴄᴄᴇssғᴜʟ: {success}\n• ʙʟᴏᴄᴋᴇᴅ ᴜsᴇʀs: {blocked}\n• ᴅᴇʟᴇᴛᴇᴅ ᴀᴄᴄᴏᴜɴᴛs: {deactivated}\n• ᴜɴsᴜᴄᴄᴇssғᴜʟ: {failed}"
-                )
-            except errors.FloodWait as e:
-                await asyncio.sleep(e.value)
-        await silicon.edit(
-            f"<u>ʙʀᴏᴀᴅᴄᴀsᴛ ᴄᴏᴍᴘʟᴇᴛᴇᴅ</u>\n\n"
-            f"• ᴛᴏᴛᴀʟ ᴜsᴇʀs: {tot}\n• sᴜᴄᴄᴇssғᴜʟ: {success}\n• ʙʟᴏᴄᴋᴇᴅ ᴜsᴇʀs: {blocked}\n• ᴅᴇʟᴇᴛᴇᴅ ᴀᴄᴄᴏᴜɴᴛs: {deactivated}\n• ᴜɴsᴜᴄᴄᴇssғᴜʟ: {failed}"
-        )
+    reply = message.reply_to_message
+    if not reply:
+        await message.reply_text("ℹ️ Reply to the message you want to send with <code>/broadcast</code>.")
+        return
+    tot = await total_user()
+    preview = _esc((reply.text or reply.caption or "").strip()[:150])
+    question = f"Send the message you replied to <b>{tot}</b> user(s)?"
+    if preview:
+        question += f"\n\n<i>{preview}</i>"
+    steps = [cmd_wizard.confirm_step("go", question, yes="✅ Yes, send")]
+    await cmd_wizard.start(client, message, "📣 <b>Broadcast</b>", steps, _run_broadcast, data={"reply": reply})
 
 
-@Client.on_message(filters.private & filters.user(ADMIN) & filters.command("restart"))
-async def restart_bot(client, message):
-    silicon = await client.send_message(
-        chat_id=message.chat.id,
-        text="**🔄 𝚂𝚃𝙾𝙿𝙿𝙸𝙽𝙶 𝙰𝙻𝙻 𝚃𝙰𝚂𝙺𝚂 & 𝚁𝙴𝚂𝚃𝙰𝚁𝚃𝙸𝙽𝙶...**",
-    )
+async def _run_restart(client, ctx):
+    await ctx.edit("**🔄 𝚂𝚃𝙾𝙿𝙿𝙸𝙽𝙶 𝙰𝙻𝙻 𝚃𝙰𝚂𝙺𝚂 & 𝚁𝙴𝚂𝚃𝙰𝚁𝚃𝙸𝙽𝙶...**")
     try:
         cap_requeued, fwd_requeued = await reset_all_processing_to_pending()
         logger.info(
@@ -449,7 +461,7 @@ async def restart_bot(client, message):
         logger.warning(f"[RESTART] failed to requeue in-flight jobs: {e}")
         cap_requeued = fwd_requeued = 0
 
-    await silicon.edit(
+    await ctx.edit(
         "**✅️ 𝙰𝙻𝙻 𝚃𝙰𝚂𝙺𝚂 𝚂𝚃𝙾𝙿𝙿𝙴𝙳 & 𝚂𝙰𝙵𝙴𝙻𝚈 𝚁𝙴𝚀𝚄𝙴𝚄𝙴𝙳**\n\n"
         f"📋 Caption jobs requeued: `{cap_requeued}`\n"
         f"📦 Forward jobs requeued: `{fwd_requeued}`\n\n"
@@ -457,6 +469,16 @@ async def restart_bot(client, message):
     )
     await asyncio.sleep(1)
     os.execl(sys.executable, sys.executable, *sys.argv)
+
+
+@Client.on_message(filters.private & filters.user(ADMIN) & filters.command("restart"))
+async def restart_bot(client, message):
+    steps = [cmd_wizard.confirm_step(
+        "go",
+        "Stop all running tasks, re-queue them and restart the bot now?",
+        yes="✅ Yes, restart",
+    )]
+    await cmd_wizard.start(client, message, "🔄 <b>Restart bot</b>", steps, _run_restart)
 
 @Client.on_message(filters.command("settings") & filters.private)
 async def settings_cmd(client, message):
@@ -521,16 +543,23 @@ async def close_message(client, query):
     except:
         pass
 
-@Client.on_message(filters.command("reset") & filters.user(ADMIN))
-async def reset_db(client, message):
-    await message.reply_text("⚠️ This will delete all users, channels, captions, and settings from the database.\nProcessing...")
-
+async def _run_reset(client, ctx):
     await users.delete_many({})
     await chnl_ids.delete_many({})
     await user_channels.delete_many({})
     CHANNEL_CACHE.clear()
+    await ctx.edit("✅ All database records have been deleted successfully!")
+    ctx.close_later(300)
 
-    await message.reply_text("✅ All database records have been deleted successfully!")
+
+@Client.on_message(filters.command("reset") & filters.user(ADMIN))
+async def reset_db(client, message):
+    steps = [cmd_wizard.confirm_step(
+        "go",
+        "⚠️ This will delete <b>all users, channels, captions and settings</b> from the database. This cannot be undone.",
+        yes="✅ Yes, delete everything",
+    )]
+    await cmd_wizard.start(client, message, "🗑 <b>Reset database</b>", steps, _run_reset)
 
 @Client.on_message(filters.private & filters.user(ADMIN) & filters.command("queue"))
 async def queue_status(client, message):

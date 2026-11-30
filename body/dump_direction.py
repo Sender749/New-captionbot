@@ -17,7 +17,10 @@ from body.database import (
     get_all_dump_skip_channels,
     get_channel_owner,
 )
+from types import SimpleNamespace
+
 from info import ADMIN, CP_CH
+from body import cmd_wizard
 
 logger = logging.getLogger("captionbot.dump_direction")
 
@@ -131,8 +134,48 @@ async def _resolve_title(client: Client, channel_id: int) -> str:
 
 # ── /dump_change command ──────────────────────────────────────────────────────
 
+def _parse_channel_id(text):
+    try:
+        return int((text or "").strip())
+    except ValueError:
+        raise ValueError("Send the channel ID as a number, like -1001234567890.")
+
+
+async def _source_channel_options(ctx):
+    rows = []
+    async for doc in chnl_ids.find({}, {"chnl_id": 1, "_title": 1}):
+        cid = doc.get("chnl_id")
+        if cid is None:
+            continue
+        rows.append((f"📢 {doc.get('_title') or cid}", cid))
+    rows.sort(key=lambda r: r[0].casefold())
+    return rows
+
+
+async def _run_dump_change_wizard(client: Client, ctx):
+    source_id = ctx.answers["source"]
+    logger.info(f"[DUMP_CHANGE] admin={ctx.admin_id} opened source={source_id}")
+    await _render_dump_change(client, SimpleNamespace(data="wizard", message=ctx.panel), source_id, page=0, force_refresh=True)
+
+
 @Client.on_message(filters.private & _ADMIN_FILTER & filters.command("dump_change"))
 async def dump_change_cmd(client: Client, message):
+    if len(message.command) == 1:
+        steps = [{
+            "key": "source",
+            "label": "Source channel",
+            "question": "Which channel's dump copies do you want to redirect?",
+            "options": _source_channel_options,
+            "paged": True,
+            "fmt": str,
+            "custom": {
+                "button": "✏️ Type channel ID",
+                "prompt": "Send the source channel ID, like <code>-1001234567890</code>.",
+                "parse": _parse_channel_id,
+            },
+        }]
+        await cmd_wizard.start(client, message, "📡 <b>Dump direction</b>", steps, _run_dump_change_wizard)
+        return
     if len(message.command) != 2:
         return await message.reply_text(
             "❌ <b>Usage:</b>\n<code>/dump_change -100xxxxxxxxxx</code>\n\n"
