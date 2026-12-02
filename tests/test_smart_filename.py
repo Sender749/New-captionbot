@@ -113,7 +113,7 @@ CASES = [
     ('baseline', '', 'Hindi | English | ESubs',
      '(Hindi + English) Dual Audio ESub'),
     ('baseline', '', 'Kaathal The Core (2023) Org [Hindi + Malyalam] Esub Mkv',
-     'Kaathal The Core (2023) (Hindi) ESub.mkv'),
+     'Kaathal The Core (2023) (Hindi + Malayalam) Dual Audio ESub.mkv'),
     ('baseline', '', 'Lokah Chapter-1 2025 720p HEVC HDTC Multi 2 0 HC-ESub x2 mkv',
      'Lokah Chapter-1 (2025) Multi Audio HEVC HDTC 720p ESub.mkv'),
     ('baseline', '', 'Lal Salaam (Extended Version) (2024) [Tamil] 720p HQ HDRip x264 ESub.mkv',
@@ -321,6 +321,37 @@ class FieldTests(unittest.TestCase):
         a = ST.analyze("", "Movie 2020 720p\nAudio: English\nSubtitle: English")
         self.assertEqual(a["audio"]["langs"], ["English"])
         self.assertEqual(a["subtitle"]["langs"], ["English"])
+
+
+
+
+class LanguageCoverageTests(unittest.TestCase):
+    def langs(self, filename, caption=""):
+        return Cap.parse_file_info(filename, caption)["audio_langs"]
+
+    def test_indian_native_languages(self):
+        got = self.langs("Movie.2023.1080p.WEB-DL.mkv", "Audio: Bhojpuri + Sanskrit + Bodo + Mizo + Khasi + Meitei")
+        self.assertEqual(got, ["Bhojpuri", "Sanskrit", "Bodo", "Mizo", "Khasi", "Manipuri"])
+
+    def test_native_script_names(self):
+        got = self.langs("Movie.2023.1080p.WEB-DL.mkv", "भाषा: हिन्दी, தமிழ், తెలుగు, ଓଡ଼ିଆ, অসমীয়া")
+        self.assertEqual(got, ["Hindi", "Tamil", "Telugu", "Odia", "Assamese"])
+
+    def test_alternate_spellings(self):
+        got = self.langs("Movie.2023.1080p.WEB-DL.mkv", "Audio: Oriya + Telegu + Bangla")
+        self.assertEqual(got, ["Odia", "Telugu", "Bengali"])
+
+    def test_world_languages(self):
+        self.assertEqual(self.langs("Movie.2023.1080p.WEB-DL.Swedish.Norwegian.Finnish.mkv"),
+                         ["Swedish", "Norwegian", "Finnish"])
+
+    def test_ordinary_words_need_a_label(self):
+        self.assertEqual(self.langs("Movie.2023.1080p.WEB-DL.mkv", "Languages: Polish + Greek"), ["Polish", "Greek"])
+        for name in ("Nail Polish Wars 2020 720p WEB-DL.mkv",
+                     "My Big Fat Greek Wedding 2002 1080p BluRay.mkv",
+                     "Latin Lover 2015 720p WEB-DL.mkv"):
+            self.assertEqual(self.langs(name), [])
+        self.assertEqual(Cap.parse_file_info("The Danish Girl 2015 1080p BluRay Hindi.mkv", "")["title"], "The Danish Girl")
 
 
 if __name__ == "__main__":
