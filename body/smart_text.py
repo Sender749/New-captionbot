@@ -46,6 +46,18 @@ _NATIVE = {
     "മലയാളം": "Malayalam", "ಕನ್ನಡ": "Kannada", "বাংলা": "Bengali", "ਪੰਜਾਬੀ": "Punjabi",
     "मराठी": "Marathi", "ગુજરાતી": "Gujarati", "اردو": "Urdu", "ภาษาไทย": "Thai",
     "한국어": "Korean", "日本語": "Japanese", "中文": "Chinese",
+    "ଓଡ଼ିଆ": "Odia", "ଓଡିଆ": "Odia", "অসমীয়া": "Assamese", "मैथिली": "Maithili",
+    "ᱥᱟᱱᱛᱟᱲᱤ": "Santali", "कश्मीरी": "Kashmiri", "کشمیری": "Kashmiri", "سنڌي": "Sindhi",
+    "कोंकणी": "Konkani", "মণিপুরী": "Manipuri", "डोगरी": "Dogri", "बोडो": "Bodo",
+    "संस्कृत": "Sanskrit", "नेपाली": "Nepali", "भोजपुरी": "Bhojpuri", "राजस्थानी": "Rajasthani",
+    "हरियाणवी": "Haryanvi", "छत्तीसगढ़ी": "Chhattisgarhi", "मगही": "Magahi", "अवधी": "Awadhi",
+    "ತುಳು": "Tulu", "සිංහල": "Sinhala", "བོད་སྐད": "Tibetan", "ہندی": "Hindi",
+    "پنجابی": "Punjabi", "ગુજરાતી": "Gujarati", "ਹਿੰਦੀ": "Hindi", "ਅੰਗਰੇਜ਼ੀ": "English",
+    "अंग्रेज़ी": "English", "अंग्रेजी": "English", "इंग्लिश": "English", "ஆங்கிலம்": "English",
+    "ఇంగ్లీష్": "English", "ഇംഗ്ലീഷ്": "English", "ಇಂಗ್ಲೀಷ್": "English", "ইংরেজি": "English",
+    "انگریزی": "English", "العربية": "Arabic", "русский": "Russian", "فارسی": "Persian",
+    "עברית": "Hebrew", "Ελληνικά": "Greek", "українська": "Ukrainian", "普通话": "Mandarin",
+    "粵語": "Cantonese", "广东话": "Cantonese", "Tiếng Việt": "Vietnamese",
 }
 _ICON_AUDIO = re.compile(r"(?m)^[ \t]*(?:[➥➢➤➪▶►•|]\s*)*(?:🔊|🔈|🔉|🎧)\s*[:\-]*\s*")
 _ICON_SUB = re.compile(r"(?m)^[ \t]*(?:[➥➢➤➪▶►•|]\s*)*(?:💬|🗨️?|🗨)\s*[:\-]*\s*")
@@ -140,9 +152,32 @@ LANGUAGES = [
     "Arabic", "Dutch", "Portuguese", "Turkish", "Thai", "Vietnamese",
     "Indonesian", "Malay", "Tagalog", "Filipino", "Sinhala", "Nepali", "Burmese",
     "Persian", "Hebrew", "Ukrainian",
+    "Sanskrit", "Bodo", "Mizo", "Khasi", "Garo", "Magahi", "Awadhi", "Chhattisgarhi",
+    "Garhwali", "Kumaoni", "Kodava", "Nagamese", "Kokborok", "Bundeli", "Marwari",
+    "Mewari", "Malvi", "Nimadi", "Lambadi", "Gondi", "Mundari", "Kurukh", "Sadri",
+    "Pahari", "Himachali", "Ladakhi", "Bhili", "Kutchi", "Angika", "Bajjika",
+    "Surjapuri", "Hmar", "Lepcha", "Tibetan", "Newari", "Dzongkha", "Tripuri",
+    "Rongmei", "Tangkhul", "Paite", "Angami", "Dhivehi", "Sourashtra",
+    "Afrikaans", "Albanian", "Amharic", "Armenian", "Azerbaijani", "Basque", "Belarusian",
+    "Bosnian", "Bulgarian", "Catalan", "Cebuano", "Croatian", "Czech", "Estonian",
+    "Finnish", "Galician", "Hausa", "Hawaiian", "Hungarian", "Icelandic", "Igbo",
+    "Javanese", "Kazakh", "Khmer", "Kurdish", "Kyrgyz", "Latvian", "Lithuanian",
+    "Luxembourgish", "Macedonian", "Malagasy", "Maltese", "Maori", "Mongolian",
+    "Norwegian", "Pashto", "Romanian", "Samoan", "Serbian", "Shona", "Slovak",
+    "Slovenian", "Somali", "Swahili", "Swedish", "Tajik", "Tatar", "Turkmen",
+    "Uyghur", "Uzbek", "Xhosa", "Yiddish", "Yoruba", "Farsi", "Hokkien", "Taiwanese",
+    "Esperanto", "Sundanese", "Tigrinya", "Oromo", "Wolof", "Kinyarwanda", "Quechua",
+    "Guarani", "Fijian", "Tongan", "Flemish", "Faroese", "Breton", "Frisian",
 ]   # NB: "Polish", "Greek", "Danish" ... are deliberately NOT here -- they are
     #     ordinary title words ("Nail Polish", "My Big Fat Greek Wedding").
+    #     They live in AMBIGUOUS_LANGUAGES below and only count next to an
+    #     "Audio:" / "Language:" label, a role word or inside a bracket group.
+AMBIGUOUS_LANGUAGES = [
+    "Polish", "Greek", "Danish", "Irish", "Latin", "Welsh", "Georgian", "Zulu", "Lao",
+    "Scots", "Sherpa", "Cherokee", "Navajo", "Gaelic", "Creole", "Hinglish",
+]
 _LANG = {n.lower(): n for n in LANGUAGES}
+_LANG_AMBIG = {n.lower(): n for n in AMBIGUOUS_LANGUAGES}
 
 # aliases that are safe even inside a filename's tag zone
 _ALIAS_SAFE = {
@@ -157,6 +192,24 @@ _ALIAS_LABEL = {
     "mar": "Marathi", "guj": "Gujarati", "pun": "Punjabi", "urd": "Urdu",
     "ita": "Italian", "por": "Portuguese", "tur": "Turkish", "vie": "Vietnamese",
     "hindu": "Hindi",
+    "bangla": "Bengali", "bengla": "Bengali", "hindhi": "Hindi",
+    "oriya": "Odia", "odiya": "Odia", "oria": "Odia", "telegu": "Telugu", "telgu": "Telugu",
+    "teluga": "Telugu", "malyalam": "Malayalam", "malayalm": "Malayalam", "malayali": "Malayalam",
+    "kanada": "Kannada", "kannad": "Kannada", "panjabi": "Punjabi", "punjab": "Punjabi",
+    "gujrati": "Gujarati", "gujarathi": "Gujarati", "gujerati": "Gujarati", "marthi": "Marathi",
+    "marati": "Marathi", "tamizh": "Tamil", "tamilian": "Tamil", "asomiya": "Assamese",
+    "axomiya": "Assamese", "meitei": "Manipuri", "meiteilon": "Manipuri",
+    "koshur": "Kashmiri", "nepalese": "Nepali", "sinhalese": "Sinhala", "marwadi": "Marwari",
+    "kumauni": "Kumaoni", "kodagu": "Kodava", "lushai": "Mizo", "boro": "Bodo",
+    "chattisgarhi": "Chhattisgarhi",
+    "deutsch": "German", "espanol": "Spanish", "francais": "French", "italiano": "Italian",
+    "portugues": "Portuguese", "nederlands": "Dutch", "russkiy": "Russian", "turkce": "Turkish",
+    "putonghua": "Mandarin", "hanyu": "Chinese", "nihongo": "Japanese",
+    "hangul": "Korean", "hangugeo": "Korean", "farsi": "Persian", "parsi": "Persian",
+    "swe": "Swedish", "heb": "Hebrew", "hun": "Hungarian", "cze": "Czech", "ukr": "Ukrainian",
+    "ron": "Romanian", "bul": "Bulgarian", "srp": "Serbian", "hrv": "Croatian", "swa": "Swahili",
+    "nld": "Dutch", "asm": "Assamese", "bho": "Bhojpuri", "mni": "Manipuri", "kas": "Kashmiri",
+    "snd": "Sindhi", "fas": "Persian",
 }
 
 
@@ -166,7 +219,11 @@ def _lang_of(tok, level):
     if v:
         return v
     if level >= 1:
-        return _ALIAS_SAFE.get(tok) or _ALIAS_LABEL.get(tok)
+        v = _ALIAS_SAFE.get(tok) or _ALIAS_LABEL.get(tok)
+        if v:
+            return v
+    if level >= 2:
+        return _LANG_AMBIG.get(tok)
     return None
 
 

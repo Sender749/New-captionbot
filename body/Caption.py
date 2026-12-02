@@ -8,7 +8,7 @@ from info import *
 from Script import script
 from body.database import *
 from body.file_forward import *
-from body.smart_text import analyze, normalize_text, ENGINE_VERSION, FALLBACK_NAMES
+from body.smart_text import analyze, normalize_text, ENGINE_VERSION, FALLBACK_NAMES, LANGUAGES
 from body.caption_history import record_history
 from body.corrections_store import make_sig, get_correction, apply_fields
 from body.review_flow import enqueue_review
@@ -22,6 +22,7 @@ from body.dump_direction import render_dump_skip_list
 from collections import deque, defaultdict
 from html import escape as _esc
 from body import cmd_wizard
+from body.dump_dedupe import claim_dump, release_dump
 from imdb import IMDb
 from body.database import _CHANNEL_CACHE as CHANNEL_CACHE, CHANNEL_ACTIVE, CHANNEL_COOLDOWN, DEFAULT_MAX_WORKERS
 from body.database import get_channel_delay, note_edit_success, note_edit_floodwait, get_channel_cap
@@ -783,6 +784,45 @@ async def _retry_db(fn, *args, attempts: int = 5):
     raise last
 
 
+async def _dump_once(client: Client, job: dict, dest, caption: str) -> bool:
+    ch, message_id, fuid = job["chat_id"], job["message_id"], job.get("file_unique_id")
+    if not await claim_dump(dest, fuid, ch, message_id):
+        logger.info(f"[DUMP] duplicate file skipped ch={ch} msg={message_id} dest={dest}")
+        return False
+    try:
+        dump_sent = await client.copy_message(
+            chat_id=dest,
+            from_chat_id=ch,
+            message_id=message_id,
+            caption=caption,
+        )
+    except BaseException:
+        await release_dump(dest, fuid)
+        raise
+    await save_dump_origin(dest, dump_sent.id, ch, message_id)
+    record_dump(ch)
+    return True
+
+
+async def _handle_dump_only(client: Client, job: dict, worker_id: int):
+    ch = job["chat_id"]
+    if await is_dump_skip(ch):
+        await mark_done(job["_id"])
+        return
+    dest = (await get_dump_destination(ch)) or CP_CH
+    try:
+        _, smart_caption = render_caption_for_job({**job, "cap_template": "{default_caption}"})
+    except Exception as e:
+        logger.warning(f"[CAP_WORKER_{worker_id}] dump-only render failed ch={ch} msg={job['message_id']}: {e}")
+        smart_caption = ""
+    caption = smart_caption or sanitize_dump_caption(job.get("default_caption_html") or "")
+    sent = await _dump_once(client, job, dest, caption)
+    await mark_done(job["_id"])
+    if sent:
+        logger.info(f"[CAP_WORKER_{worker_id}] dumped without edit ch={ch} msg={job['message_id']}")
+        await asyncio.sleep(get_channel_delay(ch))
+
+
 async def caption_worker(client: Client, worker_id: int = 0):
     logger.info(f"[CAP_WORKER_{worker_id}] started")
     while True:
@@ -800,6 +840,9 @@ async def caption_worker(client: Client, worker_id: int = 0):
         ch = job["chat_id"]
         released = False
         try:
+            if job.get("dump_only"):
+                await _handle_dump_only(client, job, worker_id)
+                continue
             hist_meta = {}
             new_caption, dump_smart_caption = render_caption_for_job(job, meta_out=hist_meta)
             try:
@@ -821,14 +864,7 @@ async def caption_worker(client: Client, worker_id: int = 0):
                     if not dump_caption:
                         dump_caption = sanitize_dump_caption(job.get("default_caption_html") or "")
                     dest = dump_dest or CP_CH
-                    dump_sent = await client.copy_message(
-                        chat_id=dest,
-                        from_chat_id=ch,
-                        message_id=job["message_id"],
-                        caption=dump_caption,
-                    )
-                    await save_dump_origin(dest, dump_sent.id, ch, job["message_id"])
-                    record_dump(ch)
+                    await _dump_once(client, job, dest, dump_caption)
                 except Exception as e:
                     logger.warning(f"[CAP_WORKER_{worker_id}] dump-copy failed ch={ch} msg={job['message_id']}: {type(e).__name__}: {e}")
             await mark_done(job["_id"])
@@ -1042,13 +1078,13 @@ async def reCap(client, msg):
             return
         cap_doc = await _retry_db(get_channel_cached, chnl_id)
         cap_template = cap_doc.get("caption")
-        if not cap_template:
-            logger.warning(
-                f"[RECAP] ch={chnl_id} msg={msg.id}: no caption template saved for "
-                f"this channel (cap_doc keys={list(cap_doc.keys())}) -- skipped. "
-                f"Set one via /settings in this channel first."
-            )
-            return
+        dump_only = not cap_template
+        if dump_only:
+            if await is_dump_skip(chnl_id):
+                logger.info(f"[RECAP] ch={chnl_id} msg={msg.id}: no caption template and dump skipped -- ignored")
+                return
+            logger.info(f"[RECAP] ch={chnl_id} msg={msg.id}: no caption template, queued for dump only")
+            cap_template = ""
         link_remover_on = bool(cap_doc.get("link_remover", False))
         emoji_remover_on = bool(cap_doc.get("emoji_remover", False))
         blocked_words_raw = cap_doc.get("block_words", "")
@@ -1082,6 +1118,8 @@ async def reCap(client, msg):
             "url_buttons": url_buttons or [],
             "user_id": msg.from_user.id if msg.from_user else None
         }
+        if dump_only:
+            job["dump_only"] = True
 
         last_err = None
         try:
@@ -1094,23 +1132,12 @@ async def reCap(client, msg):
                 chnl_id, msg.id, last_err
             )
         else:
-            logger.info(f"[RECAP] ch={chnl_id} msg={msg.id}: enqueued for editing")
+            logger.info(f"[RECAP] ch={chnl_id} msg={msg.id}: enqueued for {'dump only' if dump_only else 'editing'}")
     except Exception as e:
         logger.error("reCap: unhandled error for chat=%s msg=%s: %s", chnl_id, msg.id, e)
 
 
-LANG_LIST = [
-    "Malayalam", "Kannada", "Marathi", "Gujarati", "Bengali",
-    "Punjabi", "Bhojpuri", "Rajasthani", "Haryanvi", "Odia",
-    "Assamese", "Maithili", "Santali", "Kashmiri", "Sindhi",
-    "Konkani", "Manipuri", "Dogri", "Tulu",
-    "Telugu", "Tamil", "Hindi", "English", "Urdu",
-    "Japanese", "Korean", "Mandarin", "Chinese", "Cantonese",
-    "Spanish", "French", "German", "Italian", "Russian",
-    "Arabic", "Dutch", "Portuguese", "Turkish", "Thai",
-    "Vietnamese", "Indonesian", "Malay", "Tagalog", "Filipino", "Sinhala",
-    "Nepali", "Burmese",
-]
+LANG_LIST = sorted(LANGUAGES, key=lambda name: (-len(name), name))
 
 LANG_CODE_MAP = {
     "hin": "Hindi",     "eng": "English",    "tam": "Tamil",

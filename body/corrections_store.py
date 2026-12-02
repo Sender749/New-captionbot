@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from difflib import get_close_matches
 
 from body.database import db
-from body.smart_text import LANGUAGES
+from body.smart_text import AMBIGUOUS_LANGUAGES, LANGUAGES
 
 logger = logging.getLogger("captionbot.corrections")
 
@@ -20,10 +20,7 @@ FIELD_RE = re.compile(r"^\s*(title|year|audio|sub|subtitle)\s*=\s*(.*?)\s*$", re
 YEAR_RE = re.compile(r"^(?:19|20)\d{2}$")
 AUDIO_SPLIT_RE = re.compile(r"\s*(?:\+|&|,|/)\s*")
 FIELD_HELP = "Use field=value pairs only, for example: audio=Hindi + English; sub=ESub"
-EXTRA_LANGUAGES = [
-    "Polish", "Greek", "Danish", "Swedish", "Norwegian", "Finnish", "Czech", "Hungarian",
-    "Romanian", "Bulgarian", "Serbian", "Croatian", "Swahili", "Afrikaans", "Pashto", "Zulu",
-]
+EXTRA_LANGUAGES = list(AMBIGUOUS_LANGUAGES)
 KNOWN_LANGUAGES = {name.casefold(): name for name in LANGUAGES + EXTRA_LANGUAGES}
 LANGUAGE_ALIASES = {"bangla": "Bengali", "bengla": "Bengali", "hindhi": "Hindi"}
 SUBTITLE_TAGS = {"esub": "ESub", "esubs": "ESub", "hsub": "HSub", "hsubs": "HSub", "msub": "MSub", "msubs": "MSub"}
