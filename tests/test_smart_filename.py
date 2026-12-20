@@ -83,7 +83,7 @@ CASES = [
     ('idem', 'Nail Polish (2021) (Hindi AAC) x264 WEB-DL 480p ESub.mkv', '',
      'Nail Polish (2021) (Hindi AAC) x264 WEB-DL 480p ESub.mkv'),
     ('idem', 'FILTER 2025 S01 E10 720p AMZN WEB-DL x264 [ Hindi Chinese ] ESub.mkv', 'Aᴜᴅɪᴏ Tʀᴀᴄᴋ:-  Hindi  sᴜʙᴛɪᴛʟᴇs:- English',
-     'Filter S01 E10 (2025) (Hindi) Web Series Amazon Prime x264 WEB-DL 720p ESub.mkv'),
+     'Filter S01 E10 (2025) (Hindi + Chinese) Dual Audio Web Series Amazon Prime x264 WEB-DL 720p ESub.mkv'),
     ('title', 'Hindi Medium 2017 720p WEB-DL.mkv', '',
      'Hindi Medium (2017) WEB-DL 720p.mkv'),
     ('title', 'English Vinglish 2012 720p BluRay.mkv', '',
@@ -287,9 +287,9 @@ class FieldTests(unittest.TestCase):
         self.assertEqual(a["title"]["source"], "filename")
         self.assertEqual(a["flags"], [])
 
-    def test_conflict_is_flagged_but_label_wins(self):
+    def test_conflict_is_flagged_and_languages_are_merged(self):
         a = ST.analyze("Movie 2020 720p Hindi English.mkv", "Audio: Tamil")
-        self.assertEqual(a["audio"]["langs"], ["Tamil"])
+        self.assertEqual(a["audio"]["langs"], ["Hindi", "Tamil", "English"])
         self.assertIn("conflict", a["flags"])
 
     def test_trailing_language_in_free_text_counts(self):
