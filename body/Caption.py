@@ -22,6 +22,7 @@ from body.dump_direction import render_dump_skip_list
 from collections import deque, defaultdict
 from html import escape as _esc
 from body import cmd_wizard
+from body.log_notify import send_log
 from body.dump_dedupe import claim_dump, release_dump
 from imdb import IMDb
 from body.database import _CHANNEL_CACHE as CHANNEL_CACHE, CHANNEL_ACTIVE, CHANNEL_COOLDOWN, DEFAULT_MAX_WORKERS
@@ -79,14 +80,25 @@ async def when_added_as_admin(client, chat_member_update):
         chat = chat_member_update.chat
         if not new or not getattr(new, "user", None) or not new.user.is_self:
             return
+        became_admin = _is_admin_member(new) and not _is_admin_member(chat_member_update.old_chat_member)
+        title = chat.title or "Unnamed Channel"
+        if chat.username:
+            channel_name_clickable = f"<a href='https://t.me/{chat.username}'>{_esc(title)}</a>"
+        else:
+            channel_name_clickable = f"{_esc(title)} (Private Channel)"
         owner = getattr(chat_member_update, "from_user", None)
         if not owner:
             print(f"[INFO] Bot added manually to: {chat.title}")
+            if became_admin:
+                await send_log(client, script.NEW_CHANNEL_TXT.format(
+                    owner_name="Unknown", owner_id="-",
+                    channel_name=channel_name_clickable, channel_id=chat.id))
             return
         owner_id = owner.id
         owner_name = owner.first_name or "Unknown User"
-        await add_user_channel(owner_id, chat.id, chat.title or "Unnamed Channel")
-        await set_channel_title_cache(chat.id, chat.title or "Unnamed Channel")
+        was_known = await users.find_one({"_id": owner_id}) is not None
+        await add_user_channel(owner_id, chat.id, title)
+        await set_channel_title_cache(chat.id, title)
         existing = await get_channel_caption(chat.id)
         if not existing:
             await set_block_words(chat.id, "")
@@ -95,30 +107,22 @@ async def when_added_as_admin(client, chat_member_update):
             await set_replace_words(chat.id, "")
             await set_link_remover_status(chat.id, False)
             await set_emoji_remover_status(chat.id, False)
+        if became_admin:
+            if not was_known:
+                owner_clickable = f"<a href='tg://user?id={owner_id}'>{_esc(owner_name)}</a>"
+                await send_log(client, script.NEW_USER_TXT.format(user=owner_clickable, user_id=owner_id))
+            await send_log(client, script.NEW_CHANNEL_TXT.format(
+                owner_name=_esc(owner_name), owner_id=owner_id,
+                channel_name=channel_name_clickable, channel_id=chat.id))
         try:
             msg = await client.send_message(
                 owner_id,
-                f"✅ Bot added to <b>{chat.title}</b>.\nYou can manage it anytime using /settings.",
+                f"✅ Bot added to <b>{_esc(title)}</b>.\nYou can manage it anytime using /settings.",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("⚙️ Open Settings", callback_data=f"chinfo_{chat.id}")]
                 ])
             )
             print(f"[NEW] Added to {chat.title} by {owner_name} ({owner_id})")
-            try:
-                if chat.username:
-                    channel_link = f"https://t.me/{chat.username}"
-                    channel_name_clickable = f"<a href='{channel_link}'>{chat.title}</a>"
-                else:
-                    channel_name_clickable = f"{chat.title} (Private Channel)"
-                log_text = script.NEW_CHANNEL_TXT.format(
-                    owner_name=owner_name,
-                    owner_id=owner_id,
-                    channel_name=channel_name_clickable,
-                    channel_id=chat.id
-                )
-                await client.send_message(LOG_CH, log_text, disable_web_page_preview=True)
-            except Exception as e:
-                print(f"[WARN] Failed to send log message: {e}")
             asyncio.create_task(auto_delete_message(msg, 60))
         except Exception as e:
             print(f"[WARN] Could not notify user: {e}")
@@ -247,11 +251,11 @@ async def start_cmd(client, message):
         if is_new_user:
             try:
                 if username:
-                    user_clickable = f"<a href='https://t.me/{username}'>{user_name}</a>"
+                    user_clickable = f"<a href='https://t.me/{username}'>{_esc(user_name)}</a>"
                 else:
-                    user_clickable = f"{user_name}"
+                    user_clickable = f"<a href='tg://user?id={user_id}'>{_esc(user_name)}</a>"
                 log_text = script.NEW_USER_TXT.format(user=user_clickable, user_id=user_id)
-                await client.send_message(LOG_CH, log_text, disable_web_page_preview=True)
+                await send_log(client, log_text)
             except Exception as e:
                 print(f"[ERROR] log new user: {e}")
     except Exception as e:
@@ -956,8 +960,13 @@ def render_caption_for_job(job: dict, meta_out: dict = None):
         learned_ids = apply_learned(file_info, job.get("chat_id"))
         if fix and fix.get("fields"):
             apply_fields(file_info, fix["fields"])
+        elif fix and fix.get("smart_name"):
+            apply_smart_name_fields(file_info, fix["smart_name"])
+        if not file_info.get("year"):
+            file_info["year"] = extract_year(default_caption_plain) or extract_year(original_file_name) or ""
+        finalize_info(file_info)
         language = " + ".join(file_info.get("audio_langs") or [])
-        year = file_info.get("year") or extract_year(default_caption_plain) or extract_year(original_file_name) or ""
+        year = file_info.get("year") or ""
         if meta_out is not None:
             meta_out.update(file_info.get("_meta") or {})
             meta_out["sig"] = sig
@@ -1282,6 +1291,7 @@ _DOMAIN_RE    = re.compile(
     r'|\.(?:in|co|me|to|cc)(?![.\w]))',
     re.I
 )
+_TITLE_PAIR_RE = re.compile(r'^[A-Z][a-z]+\.(?:Me|To|In|Co|Cc)$')
 _AD_PHRASE_RE = re.compile(
     r'\b(?:join[\s.]+(?:us|our|now|my)\b|subscribe[\s.]+(?:now|to|our|us)\b|follow[\s.]+us|'
     r'click[\s.]+here|visit[\s.]+(?:us|now|our)\b|for[\s.]+more[\s.]+(?:movies|videos|updates)\b|'
@@ -1296,7 +1306,7 @@ def strip_promo_noise(text: str) -> str:
     t = _URL_RE.sub(' ', text)
     t = _TME_RE.sub(' ', t)
     t = _MENTION_RE.sub(' ', t)
-    t = _DOMAIN_RE.sub(' ', t)
+    t = _DOMAIN_RE.sub(lambda m: m.group(0) if _TITLE_PAIR_RE.match(m.group(0)) else ' ', t)
     t = _AD_PHRASE_RE.sub(' ', t)
     return t
 
@@ -1545,6 +1555,32 @@ def detect_media_type(text: str) -> str:
 _LEAD_HANDLE = re.compile(r"(?m)^[\s\[\(]*@[A-Za-z0-9]+_(?=[A-Za-z0-9]+_)")
 
 
+SMART_NAME_FIELDS = ("title", "year", "season", "episode", "quality", "resolution", "source", "vcodec", "acodec")
+
+
+def finalize_info(info: dict, raw_full: str = None) -> dict:
+    langs = info.get("audio_langs") or []
+    if langs:
+        raw_full = raw_full or info.get("_raw") or ""
+        tag = info.get("_tag_text") or raw_full
+        info["audio"] = add_dub_tags(_format_audio_label(langs, tag), langs, raw_full)
+    else:
+        info["audio"] = ""
+    return info
+
+
+def apply_smart_name_fields(info: dict, name: str) -> dict:
+    parsed = parse_file_info(name, "")
+    for key in SMART_NAME_FIELDS:
+        if parsed.get(key):
+            info[key] = parsed[key]
+    if parsed.get("audio_langs"):
+        info["audio_langs"] = list(parsed["audio_langs"])
+    if parsed.get("subtitle"):
+        info["subtitle"] = parsed["subtitle"]
+    return info
+
+
 def parse_file_info(filename: str, caption: str) -> dict:
     fn_in = strip_lead_noise(normalize_text(filename or ""), TITLE_STRIP_PREFIXES)
     fn_n = strip_promo_noise(strip_lead_noise(_LEAD_HANDLE.sub("", fn_in), TITLE_STRIP_PREFIXES))
@@ -1570,7 +1606,7 @@ def parse_file_info(filename: str, caption: str) -> dict:
     acodec = extract_audio_codec(tag)
     bitrate = extract_bitrate(tag)
     ext = extract_extension(f"{ext_src} {raw}")
-    audio_str = _format_audio_label(audio_langs, tag) if audio_langs else ""
+    audio_str = add_dub_tags(_format_audio_label(audio_langs, tag), audio_langs, raw) if audio_langs else ""
 
     return {
         "title":       title,
@@ -1630,8 +1666,8 @@ def build_smart_filename(filename: str, caption: str, precomputed_info: dict = N
         parts.append(f"({info['year']})")
 
     if audio_langs:
-        audio_label = add_dub_tags(_format_audio_label(audio_langs, raw), audio_langs, raw_full)
-        parts.append(f"({audio_label})")
+        finalize_info(info, raw_full)
+        parts.append(f"({info['audio']})")
 
     explicit_dual  = bool(_DUAL_RE.search(raw))
     explicit_multi = bool(_MULTI_RE.search(raw))

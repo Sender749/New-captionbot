@@ -24,7 +24,7 @@ import html as _html
 import re
 import unicodedata
 
-ENGINE_VERSION = "2.1"
+ENGINE_VERSION = "2.2"
 
 HIGH, MEDIUM, LOW = "high", "medium", "low"
 
@@ -547,8 +547,11 @@ def _segment(text):
             anchor = i
             break
     seg.anchored = anchor is not None
-    if n and all(_is_soft(t) or _anchor_kind(toks, i, n) or t in _CODEC_FILLER or _is_codecish(t) or t == "web"
-                 for i, t in enumerate(toks)):
+    numeric_title = (n > 1 and toks[0].isdigit() and len(toks[0]) <= 4 and toks[0] not in _RES_NUMBERS
+                     and any(_YEAR_RE.match(t) for t in toks[1:]))
+    if not numeric_title and n and all(
+            _is_soft(t) or _anchor_kind(toks, i, n) or t in _CODEC_FILLER or _is_codecish(t) or t == "web"
+            for i, t in enumerate(toks)):
         seg.anchored = True                     # tag-only line: no title, languages are real
         t0, anchor = n, None
     end = anchor if anchor is not None else n
@@ -724,6 +727,7 @@ _LABEL_RE = re.compile(
     r")\s*(?P<sep>:|-+)\s*"
 )
 _AUDIO_SUFFIX_KW = {"audio", "audios", "dub", "dubbed", "dubbing", "voice"}
+_DUB_QUALIFIERS = r"(?:studio|fan|fandub|unofficial|official|hq|org|original|clean|cleaned|line|professional|pro|tv|ai)"
 _VALUE_WORD = re.compile(r"[a-z]+(?:-[a-z]+)*|[,+&/]")
 
 
@@ -777,7 +781,7 @@ def _split_labels(line):
     for m in _LABEL_RE.finditer(low):
         kind = "a" if m.group("a") else "s"
         if kind == "a" and ":" not in m.group("sep") and m.group("a").split()[0] in _AUDIO_SUFFIX_KW:
-            prev = re.search(r"([a-z]+)\W*$", low[: m.start()])
+            prev = re.search(r"([a-z]+)(?:\W+%s)*\W*$" % _DUB_QUALIFIERS, low[: m.start()])
             if prev and _lang_of(prev.group(1), 2):
                 continue                      # "Hindi Dubbed - ..." is a suffix role
         found.append((m.start(), m.end(), kind))
@@ -829,6 +833,9 @@ def _title_case(title):
     return _WORD_RE.sub(fix, title)
 
 
+_TITLE_LABEL_RE = re.compile(r"(?i)^(?:title|movie name|film name|file ?name)\s*:\s*")
+
+
 def _title_from(seg):
     toks = [o for t, o in zip(seg.title_toks, seg.title_orig)
             if t not in (_JUNK_TOK,) and not _is_br(t)]
@@ -840,6 +847,7 @@ def _title_from(seg):
     title = re.sub(r"\s*([,:])\s*", r"\1 ", title)
     title = re.sub(r"\s*\|\s*", " | ", title)
     title = re.sub(r"\s{2,}", " ", title).strip(" -:|,")
+    title = _TITLE_LABEL_RE.sub("", title).strip(" -:|,")
     return _title_case(title) if title else ""
 
 
@@ -907,6 +915,14 @@ def _field(value="", conf="", source=""):
     return {"value": value, "conf": conf, "source": source}
 
 
+def _hindi_first(langs):
+    out = _dedup(langs)
+    if "Hindi" in out and out[0] != "Hindi":
+        out.remove("Hindi")
+        out.insert(0, "Hindi")
+    return out
+
+
 def analyze(filename, caption, normalized=False):
     """
     Returns a dict:
@@ -971,6 +987,7 @@ def analyze(filename, caption, normalized=False):
 
     # ---- roles per segment -----------------------------------------------
     file_audio, cap_audio, file_sub, cap_sub = [], [], [], []
+    strong_cap_audio = []
     msub_tag = False
     dual_kw = False
     audio_src = {"file": "filename", "cap": "caption-tags"}
@@ -985,6 +1002,9 @@ def analyze(filename, caption, normalized=False):
                 file_audio += aud
             else:
                 cap_audio += aud
+                lang_list = sum(1 for t in seg.title_toks if _lang_of(t.strip(";,.:"), 0)) >= 3
+                if (seg.title_toks and not lang_list) or roles.audio_role:
+                    strong_cap_audio += aud
                 if roles.audio_role and not cap_audio_src:
                     cap_audio_src = "role-keyword"
         elif found:
@@ -1011,17 +1031,26 @@ def analyze(filename, caption, normalized=False):
 
     # ---- audio decision ----------------------------------------------------
     audio = {"langs": [], "conf": "", "source": "", "dual": dual_kw}
+    tag_audio = _dedup(cap_audio + file_audio)
     if audio_label:
-        audio.update(langs=_dedup(audio_label), conf=HIGH, source="label")
-        for other in (file_audio, cap_audio):
-            if other and set(other) != set(audio["langs"]):
-                flags.add("conflict")
+        labeled = _dedup(audio_label)
+        sub_langs = set(sub_label) | set(cap_sub) | set(file_sub)
+        strong = _dedup(strong_cap_audio + file_audio)
+        extras = [l for l in strong if l not in labeled and l not in sub_langs]
+        langs = _hindi_first(labeled + extras) if extras else labeled
+        audio.update(langs=langs, conf=HIGH, source="label")
+        if extras and any(l not in tag_audio for l in labeled):
+            flags.add("conflict")
     elif file_audio:
         audio.update(langs=file_audio, conf=MEDIUM, source="filename")
         if cap_audio and set(cap_audio) != set(file_audio):
             if set(file_audio) < set(cap_audio):
                 audio.update(langs=cap_audio, conf=MEDIUM, source=cap_audio_src or "caption-tags")
+            elif set(cap_audio) < set(file_audio):
+                pass
             else:
+                audio.update(langs=_hindi_first(cap_audio + [l for l in file_audio if l not in cap_audio]),
+                             conf=MEDIUM, source=cap_audio_src or "caption-tags")
                 flags.add("conflict")
     elif cap_audio:
         audio.update(langs=cap_audio, conf=MEDIUM, source=cap_audio_src or "caption-tags")
