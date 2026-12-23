@@ -247,7 +247,12 @@ async def on_bot_start(client):
     ])
     runner = web.AppRunner(app)
     await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", PORT).start()
+    try:
+        await web.TCPSite(runner, "0.0.0.0", PORT).start()
+    except OSError as e:
+        await runner.cleanup()
+        logger.error(f"[WEBAPP] port {PORT} unavailable, web panel is off: {e}")
+        return
     client.webapp_runner = runner
     logger.info(f"[WEBAPP] listening on port {PORT}")
     url = panel_url()
