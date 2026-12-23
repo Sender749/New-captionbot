@@ -251,15 +251,11 @@ async def page(request):
     return web.Response(text=PAGE, content_type="text/html", headers={"Cache-Control": "no-store"})
 
 
-async def health(request):
-    return web.Response(text="Silicon Developer")
-
-
 async def on_bot_start(client):
     app = web.Application(client_max_size=64 * 1024)
     app["client"] = client
     app.add_routes([
-        web.get("/", health),
+        web.get("/", page),
         web.get("/app", page),
         web.get("/api/channels", list_channels),
         web.get("/api/channel/{cid}", get_channel),
