@@ -24,6 +24,7 @@ from html import escape as _esc
 from body import cmd_wizard
 from body.log_notify import send_log
 from body.dump_dedupe import claim_dump, release_dump
+from body.webapp_link import panel_rows
 from imdb import IMDb
 from body.database import _CHANNEL_CACHE as CHANNEL_CACHE, CHANNEL_ACTIVE, CHANNEL_COOLDOWN, DEFAULT_MAX_WORKERS
 from body.database import get_channel_delay, note_edit_success, note_edit_floodwait, get_channel_cap
@@ -537,6 +538,7 @@ async def user_settings(client: Client,*,user,send_func,):
     if not valid_channels:
         return await send_func("No active channels where I am admin.")
     buttons = [[InlineKeyboardButton(ch["channel_title"], callback_data=f"chinfo_{ch['channel_id']}")] for ch in valid_channels]
+    buttons.extend(panel_rows())
     buttons.append([InlineKeyboardButton("❌ Close", callback_data="close_msg")])
     await send_func("📋 Your added channels:", reply_markup=InlineKeyboardMarkup(buttons))
 
