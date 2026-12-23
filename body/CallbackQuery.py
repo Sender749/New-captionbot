@@ -12,6 +12,7 @@ from body.Caption import *
 # import — without this, the channel-settings preview and the
 # "Delete Specific" flow raise a NameError as soon as they run.
 from body.Caption import _split_items, _get_kind_raw
+from body.Caption import join_affixes
 from pyrogram.errors import RPCError, ChatAdminRequired, ChatWriteForbidden
 
 FONT_TXT = script.FONT_TXT
@@ -44,14 +45,9 @@ async def _show_channel_settings(client, query, channel_id: int):
     if not caption:
         caption_preview = "❌ No caption set for this channel."
     else:
-        if prefix and suffix:
-            caption_preview = f"{prefix}\n{caption}\n{suffix}"
-        elif prefix:
-            caption_preview = f"{prefix}\n{caption}"
-        elif suffix:
-            caption_preview = f"{caption}\n{suffix}"
-        else:
-            caption_preview = caption
+        caption_preview = join_affixes(
+            caption, prefix, suffix, cap_doc.get("prefix_inline"), cap_doc.get("suffix_inline")
+        )
 
     text = (
         f"⚙️ **Manage Channel:** {chat_title}\n\n"
@@ -150,11 +146,15 @@ async def _show_suffixprefix_menu(client, query, channel_id: int):
     chat_title = cap_doc.get("_title", str(channel_id))
     suffix     = cap_doc.get("suffix", "")
     prefix     = cap_doc.get("prefix", "")
+    suffix_pos = "Same line" if cap_doc.get("suffix_inline") else "New line"
+    prefix_pos = "Same line" if cap_doc.get("prefix_inline") else "New line"
     buttons = [
         [InlineKeyboardButton("Set Suffix", callback_data=f"set_suf_{channel_id}"),
          InlineKeyboardButton("Del Suffix", callback_data=f"del_suf_{channel_id}")],
         [InlineKeyboardButton("Set Prefix", callback_data=f"set_pre_{channel_id}"),
          InlineKeyboardButton("Del Prefix", callback_data=f"del_pre_{channel_id}")],
+        [InlineKeyboardButton(f"Prefix: {prefix_pos}", callback_data=f"affix_pos_prefix_{channel_id}")],
+        [InlineKeyboardButton(f"Suffix: {suffix_pos}", callback_data=f"affix_pos_suffix_{channel_id}")],
         [InlineKeyboardButton("↩ Back",     callback_data=f"chinfo_{channel_id}")],
     ]
     text = (
@@ -442,6 +442,16 @@ async def delete_suffix_cb(client, query):
     )
 
 
+@Client.on_callback_query(filters.regex(r"^affix_pos_(prefix|suffix)_(-?\d+)$"))
+async def toggle_affix_position(client, query):
+    await query.answer()
+    kind = query.matches[0].group(1)
+    channel_id = int(query.matches[0].group(2))
+    cap_doc = await get_channel_cached(channel_id)
+    await set_affix_inline(channel_id, kind, not cap_doc.get(f"{kind}_inline"))
+    await _show_suffixprefix_menu(client, query, channel_id)
+
+
 @Client.on_callback_query(filters.regex(r"^del_pre_(-?\d+)$"))
 async def delete_prefix_cb(client, query):
     await query.answer()
@@ -699,6 +709,8 @@ async def reset_channel_settings(client, query):
     await delete_replace_words_db(channel_id)
     await delete_prefix(channel_id)
     await delete_suffix(channel_id)
+    await set_affix_inline(channel_id, "prefix", False)
+    await set_affix_inline(channel_id, "suffix", False)
     await set_link_remover_status(channel_id, False)
     await set_emoji_remover_status(channel_id, False)
     try:

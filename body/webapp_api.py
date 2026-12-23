@@ -18,7 +18,7 @@ from info import BOT_TOKEN
 from body import database as db
 from body.Caption import render_caption_for_job, validate_word_input, merge_items, _is_admin_member
 from body.webapp_page import PAGE
-from body.webapp_link import panel_url, panel_rows
+from body.webapp_link import panel_url, panel_rows, color_panel_button
 
 logger = logging.getLogger("captionbot.webapp")
 
@@ -36,7 +36,7 @@ def fail(status, message):
     raise cls(text=json.dumps({"error": message}), content_type="application/json")
 
 
-def user_id_from(init_data):
+def user_from(init_data):
     data = dict(parse_qsl(init_data, keep_blank_values=True))
     received = data.pop("hash", "")
     check = "\n".join(f"{k}={data[k]}" for k in sorted(data))
@@ -46,7 +46,11 @@ def user_id_from(init_data):
         fail(401, "Open this panel from the bot in Telegram.")
     if time.time() - int(data.get("auth_date", 0)) > MAX_AGE:
         fail(401, "Session expired. Close the panel and open it again.")
-    return int(json.loads(data["user"])["id"])
+    return json.loads(data["user"])
+
+
+def user_id_from(init_data):
+    return int(user_from(init_data)["id"])
 
 
 async def is_bot_admin(client, channel_id):
@@ -84,6 +88,8 @@ async def settings_of(client, channel_id):
         "caption": doc.get("caption") or "",
         "prefix": doc.get("prefix") or "",
         "suffix": doc.get("suffix") or "",
+        "prefix_inline": bool(doc.get("prefix_inline")),
+        "suffix_inline": bool(doc.get("suffix_inline")),
         "block_words": doc.get("block_words") or "",
         "replace_words": doc.get("replace_words") or "",
         "url_buttons": doc.get("url_buttons") or [],
@@ -123,7 +129,8 @@ def clean_words(kind, raw):
 
 
 async def list_channels(request):
-    uid = user_id_from(request.headers.get("X-Init-Data", ""))
+    user = user_from(request.headers.get("X-Init-Data", ""))
+    uid = int(user["id"])
     client = request.app["client"]
     gate = asyncio.Semaphore(8)
 
@@ -141,7 +148,15 @@ async def list_channels(request):
 
     found = await asyncio.gather(*[check(c) for c in await db.get_user_channels(uid)])
     me = client.me or await client.get_me()
-    return web.json_response({"channels": [c for c in found if c], "bot": me.username})
+    return web.json_response({
+        "channels": [c for c in found if c],
+        "bot": me.username,
+        "user": {
+            "id": str(uid),
+            "name": " ".join(filter(None, [user.get("first_name"), user.get("last_name")])) or "User",
+            "username": user.get("username") or "",
+        },
+    })
 
 
 async def get_channel(request):
@@ -170,6 +185,9 @@ async def save_channel(request):
         await (save(channel_id, value) if value else delete(channel_id))
     if buttons is not None:
         await (db.set_url_buttons(channel_id, buttons) if buttons else db.delete_url_buttons(channel_id))
+    for kind in ("prefix", "suffix"):
+        if f"{kind}_inline" in body:
+            await db.set_affix_inline(channel_id, kind, bool(body[f"{kind}_inline"]))
     if "link_remover" in body:
         await db.set_link_remover_status(channel_id, bool(body["link_remover"]))
     if "emoji_remover" in body:
@@ -182,6 +200,8 @@ async def reset_channel(request):
     for delete in (db.delete_channel_caption, db.delete_block_words, db.delete_replace_words_db,
                    db.delete_prefix, db.delete_suffix):
         await delete(channel_id)
+    await db.set_affix_inline(channel_id, "prefix", False)
+    await db.set_affix_inline(channel_id, "suffix", False)
     await db.set_link_remover_status(channel_id, False)
     await db.set_emoji_remover_status(channel_id, False)
     db._CHANNEL_CACHE.pop(channel_id, None)
@@ -221,6 +241,8 @@ async def preview(request):
         "replace_raw": s.get("replace_words") or "",
         "prefix": s.get("prefix") or "",
         "suffix": s.get("suffix") or "",
+        "prefix_inline": bool(s.get("prefix_inline")),
+        "suffix_inline": bool(s.get("suffix_inline")),
     })
     return web.json_response({"caption": caption, "buttons": s.get("url_buttons") or [], "note": note})
 
@@ -251,7 +273,7 @@ async def on_bot_start(client):
         await web.TCPSite(runner, "0.0.0.0", PORT).start()
     except OSError as e:
         await runner.cleanup()
-        logger.error(f"[WEBAPP] port {PORT} unavailable, web panel is off: {e}")
+        logger.error(f"[WEBAPP] port {PORT} unavailable, setting panel is off: {e}")
         return
     client.webapp_runner = runner
     logger.info(f"[WEBAPP] listening on port {PORT}")
@@ -259,7 +281,7 @@ async def on_bot_start(client):
     if url:
         try:
             await client.set_chat_menu_button(
-                menu_button=MenuButtonWebApp(text="Panel", web_app=WebAppInfo(url=url))
+                menu_button=MenuButtonWebApp(text="Setting Panel", web_app=WebAppInfo(url=url))
             )
         except Exception as e:
             logger.warning(f"[WEBAPP] menu button not set: {e}")
@@ -267,7 +289,8 @@ async def on_bot_start(client):
 
 @Client.on_message(filters.command("webapp") & filters.private)
 async def webapp_cmd(client, message):
-    rows = panel_rows("Open panel")
+    rows = panel_rows()
     if not rows:
-        return await message.reply_text("⚠️ Web panel is not configured. Set WEBAPP_URL.")
-    await message.reply_text("🖥 Manage your channels in the web panel.", reply_markup=InlineKeyboardMarkup(rows))
+        return await message.reply_text("⚠️ Setting panel is not configured. Set WEBAPP_URL.")
+    sent = await message.reply_text("⚙️ Manage your channels in the setting panel.", reply_markup=InlineKeyboardMarkup(rows))
+    await color_panel_button(sent, rows)

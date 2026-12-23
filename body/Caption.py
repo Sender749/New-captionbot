@@ -24,7 +24,7 @@ from html import escape as _esc
 from body import cmd_wizard
 from body.log_notify import send_log
 from body.dump_dedupe import claim_dump, release_dump
-from body.webapp_link import panel_rows
+from body.webapp_link import panel_rows, color_panel_button
 from imdb import IMDb
 from body.database import _CHANNEL_CACHE as CHANNEL_CACHE, CHANNEL_ACTIVE, CHANNEL_COOLDOWN, DEFAULT_MAX_WORKERS
 from body.database import get_channel_delay, note_edit_success, note_edit_floodwait, get_channel_cap
@@ -537,10 +537,10 @@ async def user_settings(client: Client,*,user,send_func,):
         await send_func(f"⚠️ Removed (no admin/access):\n{removed_text}")
     if not valid_channels:
         return await send_func("No active channels where I am admin.")
-    buttons = [[InlineKeyboardButton(ch["channel_title"], callback_data=f"chinfo_{ch['channel_id']}")] for ch in valid_channels]
-    buttons.extend(panel_rows())
+    buttons = panel_rows() + [[InlineKeyboardButton(ch["channel_title"], callback_data=f"chinfo_{ch['channel_id']}")] for ch in valid_channels]
     buttons.append([InlineKeyboardButton("❌ Close", callback_data="close_msg")])
-    await send_func("📋 Your added channels:", reply_markup=InlineKeyboardMarkup(buttons))
+    sent = await send_func("📋 Your added channels:", reply_markup=InlineKeyboardMarkup(buttons))
+    await color_panel_button(sent, buttons)
 
 @Client.on_callback_query(filters.regex("^close_msg$"))
 async def close_message(client, query):
@@ -765,6 +765,16 @@ def sanitize_caption_html(text: str) -> str:
     return re.sub(r"</?\s*([a-zA-Z0-9]+)(?:\s[^>]*)?>", repl, text)
 
 MAX_JOB_RETRIES = 8
+
+
+def join_affixes(caption, prefix, suffix, prefix_inline=False, suffix_inline=False):
+    if prefix:
+        gap = " " if prefix_inline else "\n"
+        caption = f"{prefix}{gap}{caption}" if caption else prefix
+    if suffix:
+        gap = " " if suffix_inline else "\n"
+        caption = f"{caption}{gap}{suffix}" if caption else suffix
+    return caption
 
 PERMANENT_EDIT_ERRORS = (
     errors.MessageIdInvalid,
@@ -1020,10 +1030,7 @@ def render_caption_for_job(job: dict, meta_out: dict = None):
                 new_caption = apply_replacements(new_caption, replace_pairs)
         if job.get("link_remover_on"):
             new_caption = strip_links_keep_layout(new_caption)
-        if job.get("prefix"):
-            new_caption = f"{job['prefix']}\n{new_caption}" if new_caption else job["prefix"]
-        if job.get("suffix"):
-            new_caption = f"{new_caption}\n{job['suffix']}" if new_caption else job["suffix"]
+        new_caption = join_affixes(new_caption, job.get("prefix"), job.get("suffix"), job.get("prefix_inline"), job.get("suffix_inline"))
         if job.get("emoji_remover_on"):
             new_caption = remove_emojis_keep_layout(new_caption)
         if "<" in new_caption and ">" in new_caption:
@@ -1037,10 +1044,8 @@ def render_caption_for_job(job: dict, meta_out: dict = None):
                 new_caption = apply_replacements(new_caption, replace_pairs)
         if job.get("link_remover_on"):
             new_caption = strip_links_only(new_caption)
-        if job.get("prefix"):
-            new_caption = f"{job['prefix']}\n{new_caption}".strip()
-        if job.get("suffix"):
-            new_caption = f"{new_caption}\n{job['suffix']}".strip()
+        if job.get("prefix") or job.get("suffix"):
+            new_caption = join_affixes(new_caption, job.get("prefix"), job.get("suffix"), job.get("prefix_inline"), job.get("suffix_inline")).strip()
         if job.get("emoji_remover_on"):
             new_caption = remove_emojis(new_caption)
         new_caption = new_caption.strip()
@@ -1125,6 +1130,8 @@ async def reCap(client, msg):
             "blocked_words_raw": blocked_words_raw,
             "suffix": suffix,
             "prefix": prefix,
+            "prefix_inline": bool(cap_doc.get("prefix_inline")),
+            "suffix_inline": bool(cap_doc.get("suffix_inline")),
             "replace_raw": replace_raw,
             "url_buttons": url_buttons or [],
             "user_id": msg.from_user.id if msg.from_user else None

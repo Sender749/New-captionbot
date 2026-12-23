@@ -2,18 +2,18 @@ PAGE = r"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Caption panel</title>
+<title>Setting Panel</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-:root{--bg:var(--tg-theme-secondary-bg-color,#eef1f4);--card:var(--tg-theme-bg-color,#fff);--ink:var(--tg-theme-text-color,#17212b);--dim:var(--tg-theme-hint-color,#707d89);--accent:var(--tg-theme-button-color,#2a7ec4);--on:var(--tg-theme-button-text-color,#fff);--red:var(--tg-theme-destructive-text-color,#d0453e)}
+:root{color-scheme:dark;--bg:#0f1f1a;--card:#173028;--line:#28493d;--ink:#e3efe9;--dim:#8fb0a2;--accent:#2fb37f;--on:#062017;--red:#ff8a80}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;padding:12px 12px calc(90px + env(safe-area-inset-bottom))}
+body{margin:0;min-height:100vh;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' fill='none' stroke='%231c382e'%3E%3Cpath d='M24 4l20 20-20 20L4 24z'/%3E%3Ccircle cx='24' cy='24' r='3'/%3E%3C/svg%3E");color:var(--ink);font:15px/1.5 system-ui,sans-serif;padding:12px 12px calc(90px + env(safe-area-inset-bottom))}
 main{max-width:560px;margin:auto}
-h1{font-size:20px;margin:4px 4px 12px;overflow-wrap:anywhere}
-.box{background:var(--card);border-radius:12px;margin-bottom:12px;overflow:hidden}
+h1{font:600 21px Georgia,serif;margin:4px 4px 12px;overflow-wrap:anywhere}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:12px;overflow:hidden}
 .pad{padding:12px}
 .row{display:flex;align-items:center;gap:12px;width:100%;padding:13px 14px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.row+.row{border-top:1px solid var(--bg)}
+.row+.row{border-top:1px solid var(--line)}
 .row span{flex:1;min-width:0;overflow-wrap:anywhere}
 .row small{display:block;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row i{font-style:normal;color:var(--dim)}
@@ -38,6 +38,9 @@ textarea{min-height:110px;resize:vertical}
 .chip{border:0;border-radius:16px;padding:5px 11px;background:var(--bg);color:inherit;font:13px system-ui;cursor:pointer}
 label{display:block;font-weight:600;margin-bottom:4px}
 .pair{display:flex;gap:6px}.pair .chip{flex:none;height:38px}
+.user{display:flex;gap:12px;align-items:center}.user span{min-width:0;overflow-wrap:anywhere}.user small{display:block;color:var(--dim)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}.stats .box{color:var(--dim)}.stats b{display:block;font:600 26px Georgia,serif;color:var(--ink)}
+.seg{display:flex;gap:6px;margin-bottom:14px}.seg .chip{flex:1;padding:9px}.seg .on{background:var(--accent);color:var(--on)}
 .save{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));max-width:560px;margin:auto;border:0;border-radius:12px;padding:14px;background:var(--accent);color:var(--on);font:600 16px system-ui;cursor:pointer}
 .save:disabled{opacity:.5}
 #toast{position:fixed;top:10px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;background:var(--ink);color:var(--card);padding:8px 16px;border-radius:20px;display:none;z-index:9}
@@ -46,7 +49,8 @@ label{display:block;font-weight:600;margin-bottom:4px}
 <script>
 const tg=window.Telegram.WebApp,app=document.getElementById("app");
 tg.ready();tg.expand();
-let channels=[],bot="",ch=null,view="list",draft={},dirty=false,timer,seq=0,flush=null;
+try{tg.setHeaderColor("#0f1f1a");tg.setBackgroundColor("#0f1f1a")}catch(e){}
+let channels=[],bot="",me=null,ch=null,view="list",draft={},dirty=false,timer,seq=0,flush=null;
 const esc=s=>String(s).replace(/&(?![a-z#0-9]+;)/gi,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 const val=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
 const store={get:(k,d)=>{try{return localStorage.getItem(k)??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
@@ -92,7 +96,7 @@ app.innerHTML=`<h1>${titles[view]}</h1>${previewBox()}<div class="box pad" id="e
 editors[view](document.getElementById("ed"));
 document.getElementById("save").onclick=save;refresh()}
 function renderList(){
-app.innerHTML=`<h1>Your channels</h1>${channels.length>6?'<input id="q" placeholder="Search channels">':""}<div class="box" id="l"></div><div class="box">${row("add","Add a channel","Make the bot admin in your channel","+")}</div>`;
+app.innerHTML=`${me?`<div class="box pad user"><div class="ava">${esc([...me.name][0])}</div><span><b>${val(me.name)}</b><small>${me.username?"@"+val(me.username)+" · ":""}ID ${me.id}</small></span></div><div class="stats"><div class="box pad"><b>${channels.length}</b>Total channels</div><div class="box pad"><b>${channels.filter(c=>c.has_caption).length}</b>Captions set</div></div>`:""}<h1>Your channels</h1>${channels.length>6?'<input id="q" placeholder="Search channels">':""}<div class="box" id="l"></div><div class="box">${row("add","Add a channel","Make the bot admin in your channel","+")}</div>`;
 const fill=q=>{document.getElementById("l").innerHTML=channels.filter(c=>c.title.toLowerCase().includes(q)).map(c=>`<button class="row" data-a="open" data-id="${c.id}"><div class="ava">${esc([...c.title][0]||"#")}</div><span>${esc(c.title)}<small>${c.has_caption?"Caption set":"No caption yet"}</small></span><i>›</i></button>`).join("")||'<div class="pad">No channels to show.</div>'};
 fill("");const q=document.getElementById("q");if(q)q.oninput=()=>fill(q.value.toLowerCase())}
 function renderChannel(){
@@ -114,8 +118,9 @@ t.oninput=()=>changed("caption",t.value);
 el.onclick=e=>{const{p,s}=e.target.dataset;const sel=t.value.slice(t.selectionStart,t.selectionEnd)||"Text";
 if(p)put(`{${p}}`);if(s)put(s==="a"?`<a href="https://">${sel}</a>`:`<${s}>${sel}</${s}>`)}},
 affix(el){
-el.innerHTML=["prefix","suffix"].map(k=>`<label for="${k}">${k==="prefix"?"Prefix, added above":"Suffix, added below"}</label><textarea id="${k}">${val(ch[k])}</textarea>`).join("");
-el.querySelectorAll("textarea").forEach(t=>t.oninput=()=>changed(t.id,t.value))},
+el.innerHTML=["prefix","suffix"].map(k=>`<label for="${k}">${k==="prefix"?"Prefix, before the caption":"Suffix, after the caption"}</label><textarea id="${k}">${val(ch[k])}</textarea><div class="seg" data-k="${k}">${[["New line",0],["Same line",1]].map(([n,v])=>`<button class="chip ${!!ch[k+"_inline"]===!!v?"on":""}" aria-pressed="${!!ch[k+"_inline"]===!!v}" data-v="${v}">${n}</button>`).join("")}</div>`).join("");
+el.querySelectorAll("textarea").forEach(t=>t.oninput=()=>changed(t.id,t.value));
+el.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{changed(b.parentNode.dataset.k+"_inline",b.dataset.v==="1");for(const x of b.parentNode.children){x.classList.toggle("on",x===b);x.setAttribute("aria-pressed",x===b)}})},
 block(el){
 let list=words(ch.block_words);
 const draw=()=>{el.innerHTML=`<div class="chips">${list.map((w,i)=>`<button class="chip" data-i="${i}" aria-label="Remove ${esc(w)}">${esc(w)} ✕</button>`).join("")||'<span class="note">No blocked words.</span>'}</div><div class="pair"><input id="w" placeholder="Word or phrase, commas for several"><button class="chip" id="add">Add</button></div>`;
@@ -154,7 +159,7 @@ if(a==="reset")return tg.showConfirm(`Reset all caption settings for ${ch.title}
 go(a)
 }catch(x){b.disabled=false;toast(x.message)}};
 async function load(){
-try{const d=await api("channels");channels=d.channels;bot=d.bot;if(view==="list")renderList()}
+try{const d=await api("channels");channels=d.channels;bot=d.bot;me=d.user;if(view==="list")renderList()}
 catch(e){app.innerHTML=`<div class="box pad">${esc(e.message)}</div>`}}
 app.innerHTML='<div class="box pad">Loading your channels…</div>';
 load();

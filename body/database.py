@@ -634,6 +634,17 @@ async def set_prefix(channel_id: int, prefix: str):
         _CHANNEL_CACHE[channel_id]["data"]["prefix"] = prefix
 
 
+async def set_affix_inline(channel_id: int, kind: str, inline: bool):
+    key = f"{kind}_inline"
+    await chnl_ids.update_one(
+        {"chnl_id": channel_id},
+        {"$set": {key: bool(inline)}},
+        upsert=True,
+    )
+    if channel_id in _CHANNEL_CACHE:
+        _CHANNEL_CACHE[channel_id]["data"][key] = bool(inline)
+
+
 async def get_suffix_prefix(channel_id: int):
     data = await get_channel_cached(channel_id)
     return data.get("suffix", ""), data.get("prefix", "")
